@@ -1,0 +1,33 @@
+# ── 依赖 ────────────────────────────────────────────
+node_modules/
+.pnpm-store/
+
+# ── 构建产物 ────────────────────────────────────────
+dist/
+src-tauri/target/
+# Tauri 生成的权限 schema（每次构建重新生成）
+src-tauri/gen/schemas/
+
+# ── 本地配置与临时文件 ──────────────────────────────
+*.local
+*.log
+*.tmp
+.tmp-test/
+
+# ── 编辑器与 IDE ────────────────────────────────────
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# ── 操作系统 ────────────────────────────────────────
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ── 测试与调试遗留 ──────────────────────────────────
+coverage/
+*.png
+!docs/images/*.png
+!src-tauri/icons/*.png

@@ -1,0 +1,520 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: 'Segoe UI', 'Microsoft YaHei UI', 'PingFang SC', sans-serif;
+  font-size: 13px;
+  overflow: hidden;
+}
+
+button {
+  font: inherit;
+}
+
+::selection {
+  background: var(--accent-soft);
+  color: var(--text-strong);
+}
+
+/* ── 应用外壳 ─────────────────────────────────────── */
+.app {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.layout {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+.main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  /* 纵向 flex：页面可撑满，JSON 这类需要占满高度并内部滚动的工具才能用 flex:1 */
+  display: flex;
+  flex-direction: column;
+}
+
+.page {
+  max-width: 940px;
+  margin: 0 auto;
+  padding: 18px 26px 16px;
+  /*
+   * grow 1 / shrink 0 / basis auto：
+   * 内容小时页面撑满可用高度（供 JSON 面板占满）；内容高时不压缩，
+   * 由 .main 负责滚动。
+   */
+  flex: 1 0 auto;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.page-desc {
+  margin: 0 0 14px;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+
+.loading {
+  margin: 0;
+  padding: 12px 0;
+  font-size: 12.5px;
+  color: var(--faint);
+}
+
+/* ── 卡片 ─────────────────────────────────────────── */
+.card {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 14px 16px 15px;
+  margin-bottom: 14px;
+}
+
+.card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 11px;
+}
+
+.card-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.card-note {
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--faint);
+}
+
+/* ── 表单 ─────────────────────────────────────────── */
+.field {
+  margin-bottom: 12px;
+}
+
+.field:last-child {
+  margin-bottom: 0;
+}
+
+.field-label {
+  display: block;
+  margin-bottom: 5px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.input-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.input-row .input {
+  flex: 1;
+  min-width: 0;
+}
+
+.input,
+.textarea,
+.select {
+  width: 100%;
+  border: 1px solid var(--input-border);
+  border-radius: 3px;
+  background: var(--input-bg);
+  color: var(--text);
+  font-family: Consolas, 'Cascadia Mono', 'Courier New', monospace;
+  font-size: 13px;
+  padding: 6px 8px;
+  outline: none;
+}
+
+.select {
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.input:focus,
+.textarea:focus,
+.select:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.input.invalid,
+.textarea.invalid {
+  border-color: var(--danger);
+  box-shadow: none;
+}
+
+.textarea {
+  line-height: 1.65;
+  resize: vertical;
+  min-height: 96px;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid var(--input-border);
+  border-radius: 3px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.btn:hover {
+  background: var(--hover);
+}
+
+.btn.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.btn.primary:hover {
+  background: var(--accent-hover);
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.error {
+  margin: 5px 0 0;
+  font-size: 11.5px;
+  color: var(--danger);
+}
+
+.hint {
+  margin: 9px 0 0;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--faint);
+}
+
+/* ── 结果行 ───────────────────────────────────────── */
+.rows {
+  border-top: 1px solid var(--border-soft);
+}
+
+.row {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.row:last-child {
+  border-bottom: 0;
+  padding-bottom: 1px;
+}
+
+.row-label {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.row-value {
+  font-family: Consolas, 'Cascadia Mono', 'Courier New', monospace;
+  font-size: 13px;
+  word-break: break-all;
+  min-height: 17px;
+}
+
+.row-value.wrap {
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.copy {
+  border: 0;
+  background: none;
+  padding: 2px 0;
+  font-size: 11.5px;
+  color: var(--accent);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.copy:hover {
+  text-decoration: underline;
+}
+
+/* ── 位宽视图 ─────────────────────────────────────── */
+.word-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.word {
+  background: var(--panel-subtle);
+  border: 1px solid var(--border-soft);
+  border-radius: 3px;
+  padding: 6px 9px;
+  min-width: 0;
+}
+
+.word span {
+  display: block;
+  font-size: 10.5px;
+  color: var(--faint);
+}
+
+.word b {
+  display: block;
+  margin-top: 2px;
+  font-family: Consolas, 'Cascadia Mono', 'Courier New', monospace;
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--faint);
+  word-break: break-all;
+}
+
+.word b.set {
+  color: var(--text);
+}
+
+/* ── 大号数值 / 字节输出 ──────────────────────────── */
+.big-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.big-value {
+  font-family: Consolas, 'Cascadia Mono', 'Courier New', monospace;
+  font-size: 24px;
+  line-height: 1.2;
+  color: var(--text-strong);
+  word-break: break-all;
+}
+
+.bytes-out {
+  font-family: Consolas, 'Cascadia Mono', 'Courier New', monospace;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--text);
+  background: var(--code-bg);
+  border: 1px solid var(--border-soft);
+  border-radius: 3px;
+  padding: 7px 9px;
+  max-height: 110px;
+  overflow: auto;
+  word-break: break-all;
+}
+
+.param-line {
+  margin-top: 10px;
+  font-family: Consolas, 'Cascadia Mono', 'Courier New', monospace;
+  font-size: 11.5px;
+  line-height: 1.9;
+  color: var(--muted);
+  word-break: break-all;
+}
+
+.param-line b {
+  font-weight: 400;
+  color: var(--text);
+}
+
+/* ── JSON ─────────────────────────────────────────── */
+/*
+ * 两栏铺满页面剩余高度，随窗口自适应；底部状态行始终可见。
+ * 高度由 flex 决定（.page 是 flex 容器），不再写死 calc 的具体像素。
+ */
+.json-grid {
+  /* basis 0：高度完全由可用空间决定，而不是内容撑开，窗口再矮也不会溢出页面 */
+  flex: 1 1 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  align-items: stretch;
+  min-height: 240px;
+}
+
+.json-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.json-col .card-head {
+  flex: 0 0 auto;
+  min-height: 28px;
+  margin-bottom: 8px;
+}
+
+.json-tools {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.json-tools .btn {
+  height: 25px;
+  padding: 0 8px;
+  font-size: 11.5px;
+}
+
+.json-area {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  /* 高度由 flex 撑满，禁用拖拽手柄；内容超出时内部滚动 */
+  resize: none;
+  overflow: auto;
+  border: 1px solid var(--input-border);
+  border-radius: 3px;
+  background: var(--input-bg);
+  color: var(--text);
+  font-family: Consolas, 'Cascadia Mono', 'Courier New', monospace;
+  font-size: 12px;
+  line-height: 1.7;
+  padding: 8px 10px;
+  outline: none;
+}
+
+.json-area:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.json-output {
+  flex: 1 1 auto;
+  margin: 0;
+  min-height: 0;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: var(--code-bg);
+  border: 1px solid var(--border-soft);
+  border-radius: 3px;
+  padding: 8px 10px;
+  font-family: Consolas, 'Cascadia Mono', 'Courier New', monospace;
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.json-foot {
+  flex: 0 0 auto;
+  margin-top: 7px;
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  color: var(--faint);
+}
+
+.json-foot .valid {
+  color: var(--success);
+}
+
+.json-foot .invalid {
+  color: var(--danger);
+}
+
+.tok-key {
+  color: var(--tok-key);
+}
+
+.tok-str {
+  color: var(--tok-str);
+}
+
+.tok-num {
+  color: var(--tok-num);
+}
+
+.tok-bool {
+  color: var(--tok-bool);
+}
+
+.tok-null {
+  color: var(--tok-null);
+}
+
+.json-error {
+  color: var(--danger);
+  font-family: Consolas, 'Cascadia Mono', 'Courier New', monospace;
+  font-size: 12px;
+  line-height: 1.7;
+  word-break: break-word;
+}
+
+.json-error-wrap {
+  font-family: Consolas, 'Cascadia Mono', 'Courier New', monospace;
+  font-size: 12px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+}
+
+.json-error .loc {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+/* ── 响应式 ───────────────────────────────────────── */
+@media (max-width: 900px) {
+  /* 单列时上下堆叠，不占满视口高度，各栏给固定高度并允许页面滚动 */
+  .json-grid {
+    grid-template-columns: 1fr;
+    flex: 0 0 auto;
+    min-height: 0;
+  }
+
+  .json-col {
+    height: 420px;
+  }
+
+  .word-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .page {
+    padding: 16px 16px 32px;
+  }
+}
+
+@media (max-width: 620px) {
+  .row {
+    grid-template-columns: 96px minmax(0, 1fr) auto;
+  }
+}

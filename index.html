@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ToolBox-Embed</title>
+    <script>
+      // 首屏前应用主题，避免明暗闪烁；与 src/core/theme.ts 的规则保持一致
+      (function () {
+        try {
+          var key = 'toolbox.theme';
+          var saved = localStorage.getItem(key);
+          var mode =
+            saved === 'light' || saved === 'dark'
+              ? saved
+              : window.matchMedia('(prefers-color-scheme: dark)').matches
+                ? 'dark'
+                : 'light';
+          document.documentElement.dataset.theme = mode;
+        } catch (e) {
+          /* 忽略存储或 matchMedia 不可用的情况，保持默认亮色 */
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

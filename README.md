@@ -1,0 +1,190 @@
+# ToolBox-Embed
+
+嵌入式开发常用工具合集，Windows 桌面端应用。
+
+**版本 1.0.0**
+
+技术栈：**Tauri v2 + WebView2 + Vue 3 + TypeScript + Vite**。免安装单文件，体积小、常驻内存低，
+所有计算在本地完成，不联网、不上传数据。
+
+![亮色主题](docs/images/ui-light.png)
+
+<details>
+<summary>暗色主题</summary>
+
+![暗色主题](docs/images/ui-dark.png)
+
+</details>
+
+## 功能
+
+| # | 工具 | 说明 |
+|---|---|---|
+| 01 | 进制转换 | 2 / 8 / 10 / 16 进制互转，任意精度（BigInt），**支持负数**；负数可按 8/16/32/64 位显示补码 |
+| 02 | 时间戳转换 | Unix 秒/毫秒双向转换；**两个分区各有独立的 UTC 偏移选择**；转换结果只显示「转换后时间 + UTC」；当前时间固定显示本机本地时间与 UTC，不随偏移变化 |
+| 03 | CRC 校验 | **31 个常用预设**，覆盖 4/5/7/8/12/16/24/32 位（SD 卡 CRC-7/MMC、Modbus、ARC、KERMIT、X25、USB、DNP、BLE、CRC-32 系列等），**支持自定义参数**，**支持按文件计算** |
+| 04 | 校验和 | SUM-8 / 16 / 32，补码、反码 |
+| 05 | 异或校验 | 单字节异或 + 密钥循环异或 |
+| 06 | ASCII 转换 | **ASCII / UTF-8 文本 ↔ 十六进制字节**双向互转，支持中文；提供逐字节表格与 hexdump 视图 |
+| 07 | JSON 工具 | 格式化、压缩、Key 排序、语法高亮、错误行列定位、节点统计 |
+
+界面支持 **亮色 / 暗色主题**切换（右上角按钮或 `Ctrl+Shift+L`），主题选择会被记住。
+
+时间戳工具分为三个互不影响的分区：
+
+| 分区 | 内容 |
+|---|---|
+| 当前时间 | 固定按**本机时区**显示：当前时间戳、本地时间、UTC、Unix 毫秒。**不随下方偏移选择变化** |
+| 时间戳 → 时间 | 自己选择 UTC 偏移，输出「该偏移下的时间」与「UTC」两项；偏移选 UTC+00:00 时只显示一行 |
+| 时间 → 时间戳 | 自己选择 UTC 偏移，把输入的日期时间按该偏移解释成 Unix 秒 / 毫秒 |
+
+可选偏移为 UTC-12:00 ~ UTC+14:00 整点，另含 +05:30 / +05:45 / +06:30 / +09:30 / +10:30 / +12:45。
+固定偏移不涉及夏令时；如需某地区夏令时后的实际时间，请选择该地区当季对应的偏移。
+两个偏移选择各自记忆（`localStorage`），互不影响。
+
+CRC / 校验和 / 异或三个工具**默认使用十六进制输入**（嵌入式场景的主要形式），
+可随时切到文本模式；CRC 默认预设为 `CRC-16/MODBUS`。
+
+十六进制模式下输入会**自动按字节分组**（每两字符插一个空格）：
+
+- 粘贴 `AABBCC` → `AA BB CC`
+- 粘贴 `0xAA,0xBB,0xCC` → `AA BB CC`
+- 粘贴多行十六进制转储 → 合并为一行
+- 在中间插入字符时光标位置保持不变
+
+CRC 工具还支持**按文件计算**：数据来源选「文件」，选中任意文件后直接对原始字节计算，
+显示文件名、大小与前 32 字节预览。1 MB 约 50 ms，20 MB 约 0.9 s。
+
+窗口标题栏显示 `ToolBox-Embed vX.Y.Z`（含版本号）；应用内顶栏显示当前工具名，
+随侧栏切换更新。
+
+## 快捷键
+
+| 快捷键 | 功能 |
+|---|---|
+| `Ctrl+B` | 显示 / 隐藏侧栏 |
+| `Ctrl+Shift+L` | 切换亮 / 暗主题 |
+| `Ctrl+1` … `Ctrl+7` | 切换到第 N 个工具 |
+
+## 开发环境
+
+| 依赖 | 版本要求 | 检查命令 |
+|---|---|---|
+| Node.js | ≥ 20 | `node -v` |
+| Rust | ≥ 1.77.2，MSVC 工具链 | `rustc -V` |
+| Visual Studio Build Tools | 含「使用 C++ 的桌面开发」 | — |
+| WebView2 Runtime | Win10 1803+ / Win11 自带 | — |
+
+## 常用命令
+
+```bash
+npm install              # 安装前端依赖
+
+npm run dev              # 仅前端（浏览器 http://127.0.0.1:1420，无 Tauri 能力）
+npm run desktop:dev      # 桌面窗口 + 热更新（推荐日常开发）
+npm test                 # 运行全部单元测试
+npm run typecheck        # TypeScript 类型检查
+npm run build            # 类型检查 + 前端产物构建（输出 dist/）
+npm run desktop:build    # 构建免安装单文件 exe
+```
+
+**产物**：`src-tauri/target/release/toolbox-embed.exe`，约 **3.2 MB**。
+
+这是**免安装绿色版**：单个 exe，前端资源已编译进二进制，不需要 `dist/` 目录，
+也不需要安装程序。**拷贝到任何目录双击即可运行**（已验证从项目外目录启动正常）。
+
+程序不会在 exe 旁边生成文件：
+
+- WebView2 用户数据在 `%LOCALAPPDATA%\com.ccat.toolbox-embed\EBWebView\`
+- 界面偏好（主题、侧栏状态、时区偏移）在 WebView2 的 localStorage 中
+
+因此 exe 放在只读目录（如 U 盘、`C:\Program Files`）也能运行。
+
+## 目录结构
+
+```
+ToolBox-Embed/
+├─ index.html                 # Vite 入口，含主题防闪烁内联脚本
+├─ src/
+│  ├─ main.ts                 # 应用挂载
+│  ├─ App.vue                 # 外壳：标题栏 + 侧栏 + 内容区 + 快捷键
+│  ├─ core/                   # 与具体工具无关的基础设施
+│  │  ├─ registry.ts          # ★ 工具注册表（新增工具只改这里 + 新目录）
+│  │  ├─ router.ts            # hash 路由（#/crc），刷新保持当前工具
+│  │  ├─ theme.ts             # 亮/暗主题状态与持久化
+│  │  ├─ bytes.ts             # 十六进制解析、字节格式化
+│  │  ├─ useByteSource.ts     # 文本/HEX 输入的通用组合式函数
+│  │  ├─ clipboard.ts         # 复制（含浏览器降级方案）
+│  │  ├─ window-title.ts      # 固定窗口标题（应用名 + 版本号）
+│  │  └─ version.ts           # 版本号（来自 package.json）
+│  ├─ components/             # 复用组件
+│  │  ├─ AppTitlebar.vue      # 顶栏：侧栏开关、当前工具名、主题按钮
+│  │  ├─ AppSidebar.vue       # 侧栏工具列表
+│  │  ├─ ToolCard.vue         # 卡片容器
+│  │  ├─ CopyButton.vue       # 复制按钮（带「已复制」反馈）
+│  │  ├─ DataModeSelect.vue   # 文本 / 十六进制 / 文件 切换
+│  │  └─ DataTextarea.vue     # 支持 HEX 自动分字节、光标保持、可选自动增高
+│  ├─ styles/
+│  │  ├─ theme.css            # CSS 变量：亮色 + 暗色两套
+│  │  └─ base.css             # 全局布局与通用样式
+│  └─ tools/                  # 每个工具一个目录
+│     ├─ base/
+│     │  ├─ base.ts           # 纯逻辑（可单测）
+│     │  ├─ base.test.ts
+│     │  └─ BaseConverter.vue
+│     ├─ timestamp/  crc/  checksum/  xor/  ascii/  json/   # 结构相同
+├─ src-tauri/
+│  ├─ tauri.conf.json         # 窗口、构建、打包配置（targets 为空 = 不产安装包）
+│  ├─ capabilities/default.json # 权限白名单（最小权限）
+│  ├─ Cargo.toml
+│  ├─ src/lib.rs              # 应用入口（后续原生 command 加在这里）
+│  ├─ src/webview2.rs         # 启动前检测 WebView2 运行时
+│  ├─ src/dialog.rs           # 启动失败时的原生提示框
+│  └─ icons/
+└─ docs/
+   ├─ ARCHITECTURE.md         # 架构与分层约定
+   ├─ ADDING-A-TOOL.md        # 新增工具的完整步骤
+   ├─ AGENT-WORKFLOW.md       # 面向 AI agent 的任务交接与执行规范
+   └─ TASK-LOG.md             # 任务日志（按时间倒序）
+```
+
+## 文档
+
+- [架构说明](docs/ARCHITECTURE.md)
+- [新增工具指南](docs/ADDING-A-TOOL.md)
+- [Agent 协作规范](docs/AGENT-WORKFLOW.md) — 新开对话前必读
+- [任务日志](docs/TASK-LOG.md)
+
+## 打包与分发
+
+**本程序是免安装绿色版**：`npm run desktop:build` 只产出一个 `toolbox-embed.exe`，
+不生成安装程序（`tauri.conf.json` 中 `bundle.targets` 为 `[]`）。
+
+分发方式：把 exe 拷给对方，双击运行。没有注册表写入、没有卸载程序、不需要管理员权限。
+
+### 运行前提：WebView2 运行时
+
+exe 依赖系统自带的 WebView2。Windows 10（1803 及以上）与 Windows 11 默认已安装；
+精简版 / 服务器版可能缺失。
+
+程序**在启动前会检测**：若确定缺失，弹出中文提示并给出官方下载地址，而不是静默退出
+（实现见 `src-tauri/src/webview2.rs`，按微软文档读注册表 `pv` 值）。
+
+需要给离线工控机分发时，可选做法：
+
+| 做法 | 说明 |
+|---|---|
+| 随包附 WebView2 离线安装器 | 从微软官网下载 Evergreen Standalone Installer（约 130 MB），单独放一个文件 |
+| 改用安装包分发 | 把 `bundle.targets` 改回 `["nsis"]`，配置 `webviewInstallMode` 为 `offlineInstaller` |
+
+未签名的 exe 首次运行会触发 SmartScreen 提示（「更多信息」→「仍要运行」），
+个人使用可忽略；对外分发建议代码签名。
+
+### 为什么不用安装包
+
+内网 / 工控环境常见无法联网、也不允许写注册表，绿色版拷过去就能用最省事。
+这也是同作者 RTT-view 仓库采用的方式。
+
+## 许可
+
+MIT，见 [LICENSE](LICENSE)。

@@ -1,0 +1,37 @@
+[package]
+name = "toolbox-embed"
+version = "1.0.0"
+description = "嵌入式开发常用工具合集"
+authors = ["ccat"]
+license = "MIT"
+repository = ""
+edition = "2021"
+rust-version = "1.77.2"
+
+[lib]
+name = "toolbox_embed_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# 便携版启动前自行检测 WebView2 运行时（无安装程序代为部署）
+[target."cfg(windows)".dependencies]
+winreg = "0.56"
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
+
+[features]
+# 由 Tauri CLI 在自定义协议模式下启用
+custom-protocol = ["tauri/custom-protocol"]
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true
+panic = "abort"
