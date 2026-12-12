@@ -62,6 +62,12 @@ export const tools: readonly ToolDefinition[] = [
     description: '格式化、压缩、排序与校验 JSON。',
     load: () => import('../tools/json/JsonTool.vue'),
   },
+  {
+    id: 'qrcode',
+    name: '二维码生成',
+    description: '把文本、链接或配网信息生成为二维码，可直接保存为 PNG / SVG 图片。',
+    load: () => import('../tools/qrcode/QrCodeTool.vue'),
+  },
 ];
 
 export function findTool(id: string): ToolDefinition | undefined {

@@ -21,9 +21,14 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 # 便携版启动前自行检测 WebView2 运行时（无安装程序代为部署）
+# Dialogs：二维码导出时弹系统「另存为」对话框
 [target."cfg(windows)".dependencies]
 winreg = "0.56"
-windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_UI_Controls_Dialogs",
+  "Win32_UI_WindowsAndMessaging",
+] }
 
 [features]
 # 由 Tauri CLI 在自定义协议模式下启用

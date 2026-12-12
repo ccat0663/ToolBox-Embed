@@ -85,6 +85,20 @@ const { parsed, byteLabel } = useByteSource(input, mode);
 
 ### `core/window-title.ts` — 窗口标题
 
+### `tools/qrcode/qrcode.ts` — 二维码编码器
+
+不依赖第三方库的自实现编码器（ISO/IEC 18004 字节模式）：
+
+- `encodeQr(text, { ecc, minVersion, maxVersion, mask })` 返回 `{ qr, error }`，
+  `qr.modules` 为行优先的 `boolean[][]`，浅色 `false` / 深色 `true`；
+- 逐版本纠错块数、每块纠错码字数用常量表，可用数据模块数由公式推导（不维护 40 项字长表）；
+- 掩码评分严格按标准的 4 条罚分规则实现，自动模式下 8 个候选全算后取最低分；
+- 界面只开放纠错等级与尺寸，其余（版本、掩码、静区、配色）取标准默认值；
+- 界面预览用 `toSvgPath()` 输出合并后的矩形路径，导出 PNG 时才用 Canvas 逐模块绘制；
+- SVG 固定黑白，不接受外部传入颜色，因此不存在注入风险。
+
+改动该模块后必须重新核对矩阵固定向量（`qrcode.test.ts` 中的完整矩阵与指纹）。
+
 两处标题分工明确，不要混用：
 
 | 位置 | 内容 | 实现 |
@@ -128,6 +142,24 @@ const { parsed, byteLabel } = useByteSource(input, mode);
 - 未显式授予的能力前端调用会直接失败；
 - **不要加 `core:default` 之外的 `fs:` / `shell:` / `http:` 权限**，本项目不需要联网与文件系统访问；
 - CSP 在 `tauri.conf.json` 中限制为 `default-src 'self'`，不允许加载远程脚本。
+
+### 唯一的文件写入：`save_file` command
+
+导出图片需要落盘，但**没有引入 `fs:` 插件权限**。做法是在 `src-tauri/src/save.rs`
+注册一个自定义 command：
+
+```rust
+#[tauri::command]
+pub fn save_file(window: WebviewWindow, file_name: String, bytes: Vec<u8>) -> Result<String, String>
+```
+
+- 调 `comdlg32!GetSaveFileNameW` 弹系统「另存为」对话框，**路径由用户选择**；
+- 用户取消返回空字符串，写入失败返回错误文本，前端据此显示提示；
+- 前端封装在 `core/save-file.ts`，非 Tauri 环境自动降级为 `<a download>`；
+- 该 command 是同步函数，Tauri 在主线程执行，符合 Win32 模态对话框的线程要求；
+- 注意 `GetSaveFileNameW` 的 `Flags` 带 `OFN_NOCHANGEDIR`：程序可能运行在只读目录。
+
+> 如果将来需要「静默写入指定目录」，那才需要真正的 `fs:` 权限，届时先与用户确认。
 
 ## 版本号
 

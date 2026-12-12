@@ -9,6 +9,7 @@
 //! ```
 
 mod dialog;
+mod save;
 pub mod webview2;
 
 use tauri::Manager;
@@ -37,6 +38,7 @@ pub fn run() {
     // 系统标题栏显示「应用名 + 版本号」；应用内顶栏显示当前工具名，两者不重复。
     // 版本号取自 Cargo 包版本，避免与构建产物脱节。
     let built = tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![save::save_file])
         .setup(|app| {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.set_title(&format!("ToolBox-Embed v{}", env!("CARGO_PKG_VERSION")));

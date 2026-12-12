@@ -4,6 +4,135 @@
 
 ---
 
+## 2026-12-12 · 二维码导出改为原生「另存为」并显示保存路径
+
+**问题**：用户反馈点「保存 PNG / 保存 SVG」没有反应。排查确认**文件其实保存成功了**，
+落在 `C:\Users\admin\Downloads`（连续点了 8 次，产生 `qrcode-v9-M (1).png` ~ `(8).png`）。
+根因是 WebView2 静默下载：没有对话框、没有提示，视觉上等同于「没反应」。
+
+**改动**：
+
+- `src-tauri/src/save.rs`（新增）：自定义 command `save_file(window, file_name, bytes)`
+  - 用 `comdlg32!GetSaveFileNameW` 弹系统「另存为」对话框，路径由用户选；
+  - 过滤器按扩展名生成（PNG / SVG / 所有文件），`lpstrDefExt` 为对应扩展名；
+  - `Flags` 用 `OFN_EXPLORER | OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR`
+    （最后一项必须有：程序可能从只读目录运行）；
+  - 取消返回 `Ok("")`，写入失败返回中文错误；
+  - 非 Windows 平台编译期直接返回「仅在 Windows 可用」。
+- `src-tauri/src/lib.rs`：`mod save;` + `invoke_handler(generate_handler![save::save_file])`。
+- `src-tauri/Cargo.toml`：`windows-sys` 增加 `Win32_Foundation`、`Win32_UI_Controls_Dialogs` 特性。
+- `src/core/save-file.ts`（新增）：统一封装「保存 Blob/文本」
+  - Tauri 环境（检测 `__TAURI_INTERNALS__`）调 `save_file`，返回落盘路径；
+  - 浏览器预览降级为 `<a download>`，返回空字符串。
+- `src/tools/qrcode/QrCodeTool.vue`：
+  - 两个保存按钮改走 `saveFile()`；
+  - 新增保存结果提示：桌面版显示「已保存：<完整路径>」（绿色），失败显示红色错误；
+  - 保存期间两个按钮同时禁用，避免重复弹框。
+
+**验证**：
+
+- `cargo check`：通过；
+- `npm run typecheck`：无输出；
+- 桌面版实测：点「保存 PNG」弹出系统「另存为」，默认文件名 `qrcode-v1-M.png`，
+  保存后界面显示完整路径；取消不产生任何提示也不报错。
+
+**遗留**：
+
+- 浏览器预览仍是静默下载（浏览器没有原生另存为 API，属预期行为）。
+
+---
+
+## 2026-12-12 · 二维码工具简化为「输入 → 生成 → 下载」
+
+**目标**：用户反馈参数太多，要求参考 cli.im，只保留直接生成二维码的主流程。
+
+**改动**：
+
+- `src/tools/qrcode/QrCodeTool.vue` 重写界面：
+  - 默认只显示「内容」输入框 + 「生成二维码」「清空」两个按钮 + 结果卡片；
+  - 移除版本、掩码、静区、前景 / 背景色、模块像素数等全部参数；
+  - 保留 `<details>`「高级设置」，仅含纠错等级（默认 M）与尺寸档位（小 4 / 中 8 / 大 12 px 每模块）；
+  - 静区固定为标准的 4 模块，配色固定黑白，自动选择最小版本；
+  - 支持 `Ctrl + Enter` 生成；生成后修改内容即时刷新结果；
+  - 未生成、输入为空、超出容量三种状态分别给出对应文案，不再显示空错误。
+- `src/tools/qrcode/qrcode.ts`：删除界面不再使用的 `parseHexColor` / `relativeLuminance` /
+  `contrastRatio` / `colorWarning`，`QrRenderOptions` 移除 `dark` / `light`，SVG 固定黑白。
+- `src/tools/qrcode/qrcode.test.ts`：移除颜色相关用例，改为断言尺寸与固定配色（23 个用例）。
+- `src/core/registry.ts`：工具说明改为「可直接保存为 PNG / SVG 图片」。
+- `README.md`：功能表与说明同步。
+
+**验证**：
+
+- 浏览器实测：输入 `https://cli.im/` → 生成版本 2（25×25），导出 264×264；
+  导出的 PNG 用 jsQR 解码还原为 `https://cli.im/`，四角为白色静区；
+- 中文多行内容 53 字节 → 自动选版本 4（33×33），容量 53/62；
+- 空输入点生成 → 提示「请输入内容后再生成。」，不报错；
+- 展开高级设置、切到 H 级 → 结果随参数更新；
+- 720px 窄屏 + 暗色主题：无横向溢出，结果区上下堆叠；
+- `npm test`：214 passed；`npm run typecheck`：无输出；`npm run build`：成功。
+
+**遗留**：
+
+- 用户如需自定义颜色 / Logo，需再明确要求后扩展（编码器与 SVG 渲染已支持参数化）。
+
+---
+
+## 2026-12-12 · 新增二维码生成工具（第 8 个）
+
+**目标**：增加二维码生成工具，可把文本 / 链接 / 配网信息编码为二维码并导出图片。
+
+**改动**：
+
+- `src/tools/qrcode/qrcode.ts`（新增，纯逻辑）
+  - 自实现 ISO/IEC 18004 字节模式编码器，**未引入任何第三方依赖**；
+  - 覆盖版本 1~40、纠错等级 L/M/Q/H；数据编码 → Reed-Solomon（GF(256) 0x11D）→ 分块交织 →
+    功能图形（定位 / 分隔符 / 时序 / 对齐 / 版本 / 格式信息）→ 8 种掩码按 4 条罚分规则择优；
+  - 容量用公式推导而非抄表：`getNumRawDataModules()` + 每版每等级的纠错码字数 / 块数表；
+  - `encodeQr()` 支持 `minVersion` / `maxVersion` / 固定 `mask`，非法输入返回 `error` 字符串而不抛出；
+  - `getByteCapacity()` 供界面显示容量占用；
+  - 渲染辅助：`toSvg()`、`toSvgPath()`、`parseHexColor()`、`contrastRatio()`、`colorWarning()`；
+  - 颜色参数走白名单正则，非法值回退黑白，避免被拼进 SVG 时产生注入。
+- `src/tools/qrcode/qrcode.test.ts`（新增，26 个用例）
+  - 容量表抽检、版本 9→10 字符计数字段切换、40 版边界、固定版本容量不足、掩码 0~7；
+  - 定位图形 / 时序图形结构断言；
+  - 版本 1-M 与版本 1-Q 的**完整矩阵固定向量**，以及跨版本（1/3/4/10/23/25/34）矩阵指纹；
+  - SVG 路径合并、静区偏移、颜色回退与防脚本注入、对比度计算。
+- `src/tools/qrcode/QrCodeTool.vue`（新增）
+  - 三张卡片：内容 / 生成参数 / 预览；参数区两列或三列自适应网格；
+  - 实时预览直接绘制 SVG（不经过 canvas），导出时才光栅化为 PNG；
+  - 导出走 `<a download>` + Blob。**放弃 `showSaveFilePicker`**：它在内嵌 WebView 中会弹阻塞式
+    原生对话框，取消后 Promise 可能悬空，导致按钮永久禁用；
+  - 固定版本容量不足、颜色无效、前景比背景亮、对比度 < 3:1 均给出具体提示。
+- `src/core/registry.ts`：注册为第 8 项。
+- `README.md`：功能表、快捷键范围、目录树同步。
+
+**验证**：
+
+- 交叉验证（离线临时目录安装参考实现，未写入项目依赖）：
+  - 与 npm `qrcode@1.5.4` 逐模块比对：显式掩码 2136 组 + 自动掩码 164 组，**0 处不一致**；
+  - 容量表 4 等级 × 40 版本与参考实现**完全一致**；
+  - 用 jsQR 解码生成的码：v1/v3/v4/v13/v23/v25 共 7 组（含中文、300/600/1200 字节）全部还原成功。
+- 浏览器实测（`npm run dev`）：
+  - 预览 SVG 提取后光栅化 → jsQR 解码得到原文 `https://github.com/ccat0663/ToolBox-Embed`；
+  - 导出的 PNG 为 296×296、四角为背景色，jsQR 解码同样还原原文；
+  - 固定版本 1 + 42 字节 → 报错「版本 1 在 M 级下最多 14 字节，当前 42 字节」，输入框标红；
+  - 交换前后景 → 提示「前景色比背景色更亮」；恢复后提示消失；
+  - 纠错 H 级时同一内容自动升到版本 5（37×37），容量占用 42/44 字节；
+  - 手动掩码 0 + 版本 5 → 预览显示「掩码 0」，静区 4 时 viewBox 为 45×45；
+  - 点「清空」后预览区显示「输入内容后自动生成预览」；
+  - 键盘输入多行中文 → 49 字节 / 43 字符，自动选版本 4；
+  - 亮 / 暗主题、720px 窄屏：无横向溢出，参数区降为两列，预览改为上下堆叠。
+- `npm test`：217 passed（新增 26）；`npm run typecheck`：无输出；`npm run build`：成功
+  （QrCodeTool 单独分包 16.66 kB，gzip 6.99 kB）。
+
+**遗留**：
+
+- 仅实现字节模式，数字 / 字母数字 / Kanji 模式未做优化，纯数字长内容会比专用编码器多占少量容量；
+- 不支持 Logo 内嵌、圆点样式等装饰性选项（编码器层面可扩展，界面未做）；
+- 未支持 ECI 指定字符集，中文固定按 UTF-8 编码（扫码器普遍支持）。
+
+---
+
 ## 2026-12-06 · 版本升到 1.0.0，编译正式版
 
 **目标**：发布 1.0.0，并完善 `.gitignore`。
