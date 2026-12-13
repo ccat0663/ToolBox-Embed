@@ -141,25 +141,122 @@ const { parsed, byteLabel } = useByteSource(input, mode);
 - `core:default` 只含非敏感的基础能力（事件、窗口查询等）；
 - 未显式授予的能力前端调用会直接失败；
 - **不要加 `core:default` 之外的 `fs:` / `shell:` / `http:` 权限**，本项目不需要联网与文件系统访问；
-- CSP 在 `tauri.conf.json` 中限制为 `default-src 'self'`，不允许加载远程脚本。
+- CSP 在 `tauri.conf.json` 中限制为 `default-src 'self'`，不允许加载远程脚本；
+- **`connect-src` 必须放行 `ipc: http://ipc.localhost`**：Tauri 2 在 Windows 上用
+  自定义协议传输 IPC，被拦下后会回退到 postMessage 通道并丢失原始字节请求体，
+  表现为 release 版保存/批量转换全部失败（dev 模式下不受影响，容易漏测）。
 
-### 唯一的文件写入：`save_file` command
+### 文件读写：全部走自定义 command，不开 `fs:` 权限
 
-导出图片需要落盘，但**没有引入 `fs:` 插件权限**。做法是在 `src-tauri/src/save.rs`
-注册一个自定义 command：
+图片导出与大尺寸二进制需要落盘，但**没有引入 `fs:` 插件权限**。所有文件访问都是
+`src-tauri/src/` 里的自定义 command，路径由用户在原生对话框里选择，或者限定在
+用户已选中的目录内：
+
+| command | 文件 | 作用 |
+|---|---|---|
+| `save_file` | `save.rs` | 系统「另存为」对话框，写单个文件 |
+| `pick_folder` | `files.rs` | 现代文件夹选择框（`IFileOpenDialog` + `FOS_PICKFOLDERS`），可传 `initial` 定位起始目录，取消返回空串 |
+| `check_dir` | `files.rs` | 目录是否仍存在且可列出；恢复「上次选择的目录」前用来剔除失效路径 |
+| `list_images` | `files.rs` | 列出目录顶层的 `.png/.jpg/.jpeg`（不递归） |
+| `read_image` | `files.rs` | 读取源图片，以二进制响应返回 |
+| `save_to_dir` | `files.rs` | 静默写进**用户已选的输出目录**，重名自动追加 ` (n)` |
+| `open_folder` | `files.rs` | `ShellExecuteW` 打开输出目录 |
+
+「上次选择的目录」存在 `localStorage`，源与输出**各用一个 key**（`toolbox.bmp.folder.source` /
+`toolbox.bmp.folder.output`），改动或清除一边不会影响另一边；旧版合并 key 会在首次读取时自动迁移。
+
+文件夹选择为什么用 `IFileOpenDialog` 而不是 `SHBrowseForFolderW`：
+
+- `SHBrowseForFolderW` 的 `pidlRoot` 是**浏览根**，一旦指定就会把命名空间钉死在该目录，
+  用户无法返回上级、也看不到盘符；
+- 不用 `pidlRoot` 只靠 `BFFM_SETSELECTIONW` 虽可自由浏览，但老对话框本身没有面包屑/前进后退；
+- `IFileOpenDialog` + `FOS_PICKFOLDERS` 用 `SetFolder` 只设置初始导航位置，
+  完整导航能力（面包屑、前进/后退、地址栏、左侧快速访问）都保留。
+- COM 接口定义在 `windows` crate（`windows-sys` 只有函数没有接口），
+  因此 `Cargo.toml` 里两者并存：`windows` 用于对话框，`windows-sys` 用于 `ShellExecuteW` 等。
+
+安全约束（改动时不要放松）：
+
+- `validate_file_name()` 拒绝 `/ \ : ..` 与 `< > " | ? *`，只允许目录的直接子文件；
+- `validate_dir()` 要求目录真实存在；
+- 单文件上限 64 MB；
+- 写入目标必须来自用户选中的目录，前端拿不到任意路径写入能力。
+
+### 二进制走 raw IPC，不要用 JSON 数字数组
+
+Tauri 2 支持把 `Uint8Array` 作为整个请求体发送（`application/octet-stream`），
+Rust 侧用 `tauri::ipc::Request` + `InvokeBody::Raw` 读取：
+
+```ts
+await invoke<string>('save_file', bytes, {
+  headers: { 'x-file-name': encodeURIComponent(fileName) },
+});
+```
 
 ```rust
 #[tauri::command]
-pub fn save_file(window: WebviewWindow, file_name: String, bytes: Vec<u8>) -> Result<String, String>
+pub fn save_file(window: WebviewWindow, request: Request<'_>) -> Result<String, String> {
+    let InvokeBody::Raw(bytes) = request.body() else { return Err(..) };
+    // 文件名从 x-file-name 头取，percent 解码
+}
 ```
 
-- 调 `comdlg32!GetSaveFileNameW` 弹系统「另存为」对话框，**路径由用户选择**；
-- 用户取消返回空字符串，写入失败返回错误文本，前端据此显示提示；
-- 前端封装在 `core/save-file.ts`，非 Tauri 环境自动降级为 `<a download>`；
+- 一张 1920×1080 的 16bpp BMP 约 4 MB；转成 `number[]` 走 JSON 会变成 400 万个数字，
+  序列化开销足以让界面卡顿，因此**已全部改为 raw IPC**；
+- 请求头只能放 ASCII，文件名用 `encodeURIComponent` 编码，Rust 手写 `percent_decode` 还原；
 - 该 command 是同步函数，Tauri 在主线程执行，符合 Win32 模态对话框的线程要求；
-- 注意 `GetSaveFileNameW` 的 `Flags` 带 `OFN_NOCHANGEDIR`：程序可能运行在只读目录。
+- `GetSaveFileNameW` 的 `Flags` 带 `OFN_NOCHANGEDIR`：程序可能运行在只读目录。
 
-> 如果将来需要「静默写入指定目录」，那才需要真正的 `fs:` 权限，届时先与用户确认。
+> `core/save-file.ts` 在非 Tauri 环境仍降级为 `<a download>`；`core/files.ts` 的批量能力
+> 在浏览器下直接禁用并提示「需要桌面应用」。
+
+### `tools/bmp/bmp.ts` — BMP 编码器
+
+八种格式共用一条编码流水线。格式决定颜色布局与头写法，位深决定每像素字节数；
+`FORMATS` 表里每个格式用 `depths` 声明自己允许的档位（第一项为默认值），
+界面据此过滤位深下拉，`encodeBmp()` 也会拒绝不匹配的组合：
+
+| 格式 | 位深 | 头 | 压缩 | 掩码 | 偏移 |
+|---|---|---|---|---|---|
+| `rgb565-56`（默认） | 16 | V3（56） | BI_BITFIELDS | `F800 / 07E0 / 001F / 0` | 70 |
+| `rgb565-40` | 16 | INFO（40） | BI_BITFIELDS | `F800 / 07E0 / 001F` | 66 |
+| `rgb555` | 16 | INFO（40） | BI_RGB | 不写 | 54 |
+| `argb1555` | 16 | V3（56） | BI_BITFIELDS | `7C00 / 03E0 / 001F / 8000` | 70 |
+| `gray8` | 8 | INFO（40） | BI_RGB | 不写 | 1078 |
+| `rgb332` | 8 | INFO（40） | BI_RGB | 不写 | 1078 |
+| `rgb888` | 24 / 32 | INFO（40） | BI_RGB | 不写 | 54 |
+| `argb8888` | 32 | V3（56） | BI_BITFIELDS | `00FF0000 / 0000FF00 / 000000FF / FF000000` | 70 |
+
+两种 8 位格式写 256 项调色板（1024 字节）并置 `biClrUsed = 256`；
+`rgb888` 的 32 位档是 BGRX（第 4 字节固定 0），不保留 alpha，因此 `decodeBmp()` 不会把它判成带 alpha。
+
+三条容易做错的规则（都有对应单测锁定，不要“优化”）：
+
+1. 通道量化是 `(c × (2^bits − 1) + 127) / 255` 整除，不是位移截断；
+2. 文件尾固定 2 个 0 字节，且计入 `biSizeImage`；正高度（自下而上）、72 DPI 写作 2834；
+3. 透明合成 `(c×a + bg×(255−a) + 127) / 255`，必须在量化**之前**做。
+
+`decodeBmp()` 是同模块的回读实现，预览渲染的是**编码后的字节**，做到所见即所存。
+
+它同时承担 **BMP 作为输入格式**的解码职责（支持 1/4/8 位调色板、16/24/32 位、40/56 字节头）。
+BMP 输入**不能**交给 `createImageBitmap`：很多工具导出的 32bpp BMP 第 4 字节是 `0`，
+浏览器会判为全透明；本解码器按「有无 alpha 掩码」处理，无掩码时 alpha 恒为 255。
+`core/image.ts` 的 `decodeImageFile()` 按扩展名分流，BMP 走这里，其余交给浏览器。
+
+### 已知的壳行为：对话框会在程序目录留下空 `log` 文件夹
+
+调用 `GetSaveFileNameW` / `IFileOpenDialog` 后，**exe 所在目录**会多出一个空的 `log` 文件夹。
+
+调查结论（最小裸 Rust 程序复现，无任何日志依赖）：
+
+- Hello-world、MessageBox 都不产生；只有 shell 公共对话框产生；
+- 与工作目录、对话框初始目录无关，位置固定在 exe 目录；
+- 确定与取消都会留下，内容恒为空，可正常删除；
+- 把它预先建成同名文件，跑完对话框后会被替换成目录；
+- ProcMon 全量抓取未捕获创建动作，发生在用户态不可见层。
+
+**这是 Windows shell 公共对话框的固有行为，程序无法阻止**。曾尝试在对话框关闭后
+自动删除该空目录，为避免误删风险已移除——**不做任何清理**，交由用户自行处理。
 
 ## 版本号
 
@@ -181,7 +278,9 @@ pub fn save_file(window: WebviewWindow, file_name: String, bytes: Vec<u8>) -> Re
 
 ## 已知限制
 
-- `Ctrl+1`…`Ctrl+6` 的数字与工具顺序绑定，增删工具时快捷键范围自动跟随 `tools.length`；
+- `Ctrl+1`…`Ctrl+9` 的数字与工具顺序绑定，增删工具时快捷键范围自动跟随 `tools.length`；
 - 主题选择依赖 `localStorage`，清除应用数据后会恢复跟随系统；
 - 未实现自定义标题栏（当前使用系统原生标题栏 + 应用内顶部信息栏）；
-- 未做国际化，界面文案为中文硬编码。
+- 未做国际化，界面文案为中文硬编码；
+- BMP 转换**不做缩放**，源图尺寸即输出尺寸；各种格式按 BMP 规范实现，
+  靠单测的头部字段断言与回读解码验证。

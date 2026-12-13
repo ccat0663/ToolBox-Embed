@@ -3,19 +3,85 @@
 //! 这里刻意不引入任何文件系统插件或权限：路径由用户在系统对话框里选，
 //! 前端只能提交「这一次」的字节与默认文件名，拿到最终路径字符串。
 //! 因此 capabilities 里仍不需要 `fs:` 权限。
+//!
+//! 请求体走 Tauri 的原始字节通道（`Uint8Array` → `InvokeBody::Raw`），
+//! 而不是 JSON 数字数组：一张 4 MB 的 BMP 若走 JSON 会膨胀成 400 万个数字。
 
+use tauri::http::HeaderMap;
+use tauri::ipc::{InvokeBody, Request};
 use tauri::WebviewWindow;
 
 #[cfg(windows)]
 #[tauri::command]
-pub fn save_file(window: WebviewWindow, file_name: String, bytes: Vec<u8>) -> Result<String, String> {
-    windows_impl::save(&window, &file_name, &bytes)
+pub fn save_file(window: WebviewWindow, request: Request<'_>) -> Result<String, String> {
+    let InvokeBody::Raw(bytes) = request.body() else {
+        return Err("请求体格式错误：期望原始字节".to_string());
+    };
+    let file_name = header_text(request.headers(), "x-file-name")?;
+    if file_name.is_empty() {
+        return Err("缺少文件名".to_string());
+    }
+    windows_impl::save(&window, &file_name, bytes)
 }
 
 #[cfg(not(windows))]
 #[tauri::command]
-pub fn save_file(_window: WebviewWindow, _file_name: String, _bytes: Vec<u8>) -> Result<String, String> {
+pub fn save_file(_window: WebviewWindow, _request: Request<'_>) -> Result<String, String> {
     Err("该功能仅在 Windows 桌面版可用".to_string())
+}
+
+/// 读取请求头并做 percent 解码。
+///
+/// 前端用 `encodeURIComponent` 编码，因此中文文件名也能完整往返。
+pub fn header_text(headers: &HeaderMap, name: &str) -> Result<String, String> {
+    let value = headers
+        .get(name)
+        .ok_or_else(|| format!("缺少请求头 {name}"))?
+        .to_str()
+        .map_err(|_| format!("请求头 {name} 不是合法的 ASCII"))?;
+    percent_decode(value)
+}
+
+/// 解码 `%XX` 序列；非法输入返回错误而不是 panic。
+pub fn percent_decode(input: &str) -> Result<String, String> {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' {
+            if index + 2 >= bytes.len() {
+                return Err("percent 编码不完整".to_string());
+            }
+            let high = hex_value(bytes[index + 1])?;
+            let low = hex_value(bytes[index + 2])?;
+            out.push((high << 4) | low);
+            index += 3;
+        } else {
+            out.push(bytes[index]);
+            index += 1;
+        }
+    }
+    String::from_utf8(out).map_err(|_| "percent 编码不是合法的 UTF-8".to_string())
+}
+
+fn hex_value(byte: u8) -> Result<u8, String> {
+    match byte {
+        b'0'..=b'9' => Ok(byte - b'0'),
+        b'a'..=b'f' => Ok(byte - b'a' + 10),
+        b'A'..=b'F' => Ok(byte - b'A' + 10),
+        _ => Err("percent 编码包含非法字符".to_string()),
+    }
+}
+
+/// 把扩展名映射成「另存为」对话框的过滤器。
+fn filter_for(extension: &str) -> (&'static str, &'static str) {
+    match extension {
+        "png" => ("PNG 图片", "*.png"),
+        "bmp" => ("BMP 图片", "*.bmp"),
+        "svg" => ("SVG 矢量图", "*.svg"),
+        "jpg" | "jpeg" => ("JPEG 图片", "*.jpg;*.jpeg"),
+        _ => ("文件", "*.*"),
+    }
 }
 
 #[cfg(windows)]
@@ -30,6 +96,8 @@ mod windows_impl {
         OFN_PATHMUSTEXIST,
     };
 
+    use super::filter_for;
+
     const MAX_PATH_CHARS: usize = 32768;
 
     /// 转成以 NUL 结尾的 UTF-16。
@@ -39,20 +107,12 @@ mod windows_impl {
 
     /// comdlg32 的过滤器串：`显示名\0通配符\0...\0\0`。
     fn build_filter(extension: &str) -> Vec<u16> {
-        let (label, pattern) = match extension {
-            "png" => ("PNG 图片", "*.png"),
-            "svg" => ("SVG 矢量图", "*.svg"),
-            _ => ("文件", "*.*"),
-        };
+        let (label, pattern) = filter_for(extension);
         let raw = format!("{label} ({pattern})\0{pattern}\0所有文件 (*.*)\0*.*\0");
         wide(&raw)
     }
 
-    pub fn save(
-        window: &WebviewWindow,
-        file_name: &str,
-        bytes: &[u8],
-    ) -> Result<String, String> {
+    pub fn save(window: &WebviewWindow, file_name: &str, bytes: &[u8]) -> Result<String, String> {
         let extension = Path::new(file_name)
             .extension()
             .and_then(|value| value.to_str())
@@ -68,7 +128,7 @@ mod windows_impl {
 
         let filter = build_filter(&extension);
         let default_ext = wide(&extension);
-        let title = wide("保存二维码");
+        let title = wide("保存文件");
 
         let mut dialog: OPENFILENAMEW = unsafe { std::mem::zeroed() };
         dialog.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
@@ -94,5 +154,25 @@ mod windows_impl {
         let path = String::from_utf16_lossy(&file_buffer[..length]);
         std::fs::write(&path, bytes).map_err(|error| format!("写入失败：{error}"))?;
         Ok(path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::percent_decode;
+
+    #[test]
+    fn decodes_ascii_and_chinese() {
+        assert_eq!(percent_decode("a.png").unwrap(), "a.png");
+        assert_eq!(percent_decode("a%20b.png").unwrap(), "a b.png");
+        // "头像.bmp" 的 UTF-8 percent 编码
+        assert_eq!(percent_decode("%E5%A4%B4%E5%83%8F.bmp").unwrap(), "头像.bmp");
+    }
+
+    #[test]
+    fn rejects_malformed_input() {
+        assert!(percent_decode("%").is_err());
+        assert!(percent_decode("%2").is_err());
+        assert!(percent_decode("%GG").is_err());
     }
 }

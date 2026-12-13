@@ -28,6 +28,7 @@
 | 06 | ASCII 转换 | **ASCII / UTF-8 文本 ↔ 十六进制字节**双向互转，支持中文；提供逐字节表格与 hexdump 视图 |
 | 07 | JSON 工具 | 格式化、压缩、Key 排序、语法高亮、错误行列定位、节点统计 |
 | 08 | 二维码生成 | 输入文本 / 链接 / 配网信息直接生成二维码，默认黑白、M 级纠错，可**保存 PNG / SVG** |
+| 09 | BMP 转换 | **PNG / JPG / BMP 输入**，输出嵌入式屏幕 BMP：**8 / 16 / 24 / 32 位可选**，覆盖 RGB565（两种头）、RGB555、ARGB1555、灰度 256、RGB332、RGB888、ARGB8888；可选背景色合成、**文件夹批量转换** |
 
 界面支持 **亮色 / 暗色主题**切换（右上角按钮或 `Ctrl+Shift+L`），主题选择会被记住。
 
@@ -63,6 +64,38 @@ CRC 工具还支持**按文件计算**：数据来源选「文件」，选中任
 - 「高级设置」里可改纠错等级（L/M/Q/H）与图片尺寸（小 / 中 / 大）；
 - 导出 PNG 或 SVG（矢量，也可复制源码嵌入网页）。
 
+BMP 转换工具面向嵌入式屏幕取模场景。**先选像素格式，位深下拉只列出该格式支持的档位**；
+切换格式时若当前位深不被支持，会自动回落到该格式的默认值。
+
+| 格式 | 可选位深 | 头 | 压缩 | 掩码 | 像素偏移 |
+|---|---|---|---|---|---|
+| RGB565（56 字节 V3 头） | 16 | BITMAPV3INFOHEADER（56） | BI_BITFIELDS | `F800 / 07E0 / 001F / 0` | 70 |
+| RGB565（40 字节头） | 16 | BITMAPINFOHEADER（40） | BI_BITFIELDS | `F800 / 07E0 / 001F` | 66 |
+| RGB555（X1R5G5B5） | 16 | BITMAPINFOHEADER（40） | BI_RGB | 不写掩码 | 54 |
+| ARGB1555 | 16 | BITMAPV3INFOHEADER（56） | BI_BITFIELDS | `7C00 / 03E0 / 001F / 8000` | 70 |
+| 灰度 256 | 8 | BITMAPINFOHEADER（40） | BI_RGB | 不写掩码 | 1078 |
+| RGB332 | 8 | BITMAPINFOHEADER（40） | BI_RGB | 不写掩码 | 1078 |
+| RGB888 | **24 / 32**（默认 24） | BITMAPINFOHEADER（40） | BI_RGB | 不写掩码 | 54 |
+| ARGB8888 | 32 | BITMAPV3INFOHEADER（56） | BI_BITFIELDS | `00FF0000 / 0000FF00 / 000000FF / FF000000` | 70 |
+
+要点：
+
+- 输入 PNG / JPG / JPEG / **BMP**（含 1/4/8 位调色板、16/24/32 位），**不做缩放**，源图尺寸即输出尺寸；
+- BMP 输入走本仓库自带的解码器而非浏览器：很多 32bpp BMP 的第 4 字节是 0，
+  浏览器会当成全透明，自带解码器按「有无 alpha 掩码」判断，无掩码时 alpha 恒为 255；
+- 8 位格式带 1024 字节调色板（`biClrUsed = 256`）：灰度 256 按 BT.601 亮度取整，
+  RGB332 的索引即打包值（R3 G3 B2）；
+- RGB888 选 24 位时按 BGR 写；选 32 位时按 BGRX 写，第 4 字节固定 0（不保留 alpha）；
+- 通道量化用「缩放后四舍五入」而非位移截断：`q(c, bits) = (c × (2^bits − 1) + 127) / 255`；
+- 透明像素按所选**背景色**合成：`(c×a + bg×(255−a) + 127) / 255`；ARGB 格式可保留 alpha；
+- 每行按 4 字节对齐、行尾补 0，像素自下而上（正高度）；
+- 文件尾固定补 2 个 0 字节，且这 2 字节计入 `biSizeImage`；
+- 预览由生成后的 BMP 字节回读渲染，所见即所存；
+- **文件夹批量**：选源目录与输出目录后自动扫描 `.png/.jpg/.jpeg/.bmp`，逐张转换，
+  重名自动追加 ` (1)`、` (2)`，单张失败不中断，可随时取消；「清空」一键复位目录与结果列表；
+  **两个目录各自记住上次选择**，下次打开对话框直接定位到该目录（「清空」只重置界面、不清记忆；
+  目录已删除等失效情况才会自动清除并提示）；仅桌面版。
+
 窗口标题栏显示 `ToolBox-Embed vX.Y.Z`（含版本号）；应用内顶栏显示当前工具名，
 随侧栏切换更新。
 
@@ -72,7 +105,7 @@ CRC 工具还支持**按文件计算**：数据来源选「文件」，选中任
 |---|---|
 | `Ctrl+B` | 显示 / 隐藏侧栏 |
 | `Ctrl+Shift+L` | 切换亮 / 暗主题 |
-| `Ctrl+1` … `Ctrl+8` | 切换到第 N 个工具 |
+| `Ctrl+1` … `Ctrl+9` | 切换到第 N 个工具 |
 
 ## 开发环境
 
@@ -123,6 +156,9 @@ ToolBox-Embed/
 │  │  ├─ bytes.ts             # 十六进制解析、字节格式化
 │  │  ├─ useByteSource.ts     # 文本/HEX 输入的通用组合式函数
 │  │  ├─ clipboard.ts         # 复制（含浏览器降级方案）
+│  │  ├─ save-file.ts         # 保存文件（桌面走原生对话框，浏览器降级下载）
+│  │  ├─ files.ts             # 桌面文件能力：选目录 / 列图 / 读写
+│  │  ├─ image.ts             # 图片解码为未预乘 RGBA
 │  │  ├─ window-title.ts      # 固定窗口标题（应用名 + 版本号）
 │  │  └─ version.ts           # 版本号（来自 package.json）
 │  ├─ components/             # 复用组件
@@ -141,11 +177,19 @@ ToolBox-Embed/
 │     │  ├─ base.test.ts
 │     │  └─ BaseConverter.vue
 │     ├─ timestamp/  crc/  checksum/  xor/  ascii/  json/  qrcode/   # 结构相同
+│     ├─ bmp/                 # BMP 转换（单张 + 批量）
+│     │  ├─ bmp.ts            # 量化 / 合成 / 打包 / 写头 / 回读解码
+│     │  ├─ bmp.test.ts       # 编码/解码、位深、调色板、头部字段
+│     │  ├─ batch.ts          # 批量筛选、命名、统计
+│     │  ├─ batch.test.ts
+│     │  ├─ BmpTool.vue
 ├─ src-tauri/
 │  ├─ tauri.conf.json         # 窗口、构建、打包配置（targets 为空 = 不产安装包）
 │  ├─ capabilities/default.json # 权限白名单（最小权限）
 │  ├─ Cargo.toml
-│  ├─ src/lib.rs              # 应用入口（后续原生 command 加在这里）
+│  ├─ src/lib.rs              # 应用入口（注册原生 command）
+│  ├─ src/save.rs             # 「另存为」对话框（raw IPC 提交字节）
+│  ├─ src/files.rs            # 选文件夹 / 列目录 / 读图 / 写输出目录
 │  ├─ src/webview2.rs         # 启动前检测 WebView2 运行时
 │  ├─ src/dialog.rs           # 启动失败时的原生提示框
 │  └─ icons/

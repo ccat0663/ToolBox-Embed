@@ -4,7 +4,7 @@ import CopyButton from '../../components/CopyButton.vue';
 import DataTextarea from '../../components/DataTextarea.vue';
 import ToolCard from '../../components/ToolCard.vue';
 import { ECC_LEVELS, encodeQr, getByteCapacity, toSvg, toSvgPath, type EccLevel } from './qrcode';
-import { saveFile } from '../../core/save-file';
+import { describeError, saveFile } from '../../core/save-file';
 
 /** 标准静区：码外留 4 个模块的空白，扫码器识别依赖它。 */
 const MARGIN = 4;
@@ -91,7 +91,7 @@ async function saveSvg(): Promise<void> {
   try {
     reportSaved(await saveFile(`${fileName.value}.svg`, svgText.value, 'image/svg+xml'));
   } catch (cause) {
-    reportError(`保存失败：${(cause as Error).message}`);
+    reportError(`保存失败：${describeError(cause)}`);
   } finally {
     saving.value = false;
   }
@@ -127,7 +127,7 @@ async function savePng(): Promise<void> {
     if (!blob) throw new Error('PNG 编码失败');
     reportSaved(await saveFile(`${fileName.value}.png`, blob, 'image/png'));
   } catch (cause) {
-    reportError(`保存失败：${(cause as Error).message}`);
+    reportError(`保存失败：${describeError(cause)}`);
   } finally {
     saving.value = false;
   }

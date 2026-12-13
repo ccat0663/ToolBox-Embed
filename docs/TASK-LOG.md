@@ -4,6 +4,483 @@
 
 ---
 
+## 2026-12-13 · 移除 testdata 样本目录
+
+**需求**：BMP 转换的参考样本（PNG 原图 + BMP 输出 + 解码后的 RGBA）已完成历史使命，
+用户确认不再入库。
+
+**改动**：
+
+- 删除 `src/tools/bmp/testdata/`（含 README.md、`avatar_v2_40_2.png/.bmp/.rgba`）。
+- `src/tools/bmp/bmp.test.ts`
+  - 移除 `readFileSync` 导入与 `readTestData()` / `firstDifference()` 两个只服务样本的辅助函数；
+  - 原「参考样本逐字节一致（golden）」块改为「文件头字段」：用 `solid(40, 40, …)` 合成图像，
+    **保留全部头部字段断言**（总长 3272、bfOffBits 70、biSize 56、正高度、BI_BITFIELDS、
+    biSizeImage 3202、2834 ppm、四个掩码、stride/offset 等）；
+  - 量化用例里的「参考样本」措辞改为中性描述。
+- `src/tools/bmp/bmp.ts`：模块注释去掉「testdata 附有参考样本，可逐字节比对」。
+- `README.md`：目录树删除 `testdata/` 一行，测试说明改为「编码/解码、位深、调色板、头部字段」。
+- `docs/ARCHITECTURE.md`：「三条容易做错的规则」改为「都有对应单测锁定」；
+  已知限制里去掉了「有参考样本逐字节基准」的表述。
+
+**验证**：
+
+- `npm test`：278 passed（原 279，移除 1 个样本比对用例、其余断言合并进头部字段用例）；
+- `npm run typecheck` 干净、`npm run build` 成功；
+- `grep testdata` 在 `src/` 下无残留（TASK-LOG 历史条目保留原始记录，不改写历史）。
+
+**遗留**：无。
+
+---
+
+
+## 2026-12-13 · BMP 作为输入格式（含 1/4 位调色板）
+
+**需求**：BMP 转换工具目前只能「PNG/JPG → BMP」，需要也能选 BMP 作为输入，
+经转换成任意支持的输出格式。
+
+**设计取舍**：输入与输出完全解耦——解码只负责产出非预乘 RGBA，量化/打包不变。
+因此 8 种输出格式无需任何新增选项即可全部支持 BMP 输入。
+
+**改动**：
+
+- `src/tools/bmp/bmp.ts`：`decodeBmp()` 扩展为通用 BMP 解码器
+  - 新增 **1 位**（每字节 8 像素，最高位在最左）与 **4 位**（每字节 2 像素，高半字节在左）；
+  - 调色板按 `biClrUsed` 读取，为 0 时按 `2^bpp` 满额；索引越界按黑色处理，不越界读；
+  - 位深白名单加入 1/4；不支持的压缩方式（如 RLE）给出带 `biCompression` 值的明确错误；
+  - 重写了行内游标逻辑：1/4/8 位按行内字节偏移取，16/24/32 位沿用逐像素偏移。
+- `src/core/image.ts`
+  - `SUPPORTED_EXTENSIONS` 加入 `bmp`，并导出 `ACCEPT_ATTRIBUTE` 供文件选择框使用；
+  - 新增 `decodeBmpSource()` 与 `decodeImageFile(name, blob)`：**BMP 走自带解码器**，
+    其余交给 `createImageBitmap`；
+  - `mimeOf()` 从组件移到此处，补上 `image/bmp`；
+  - 关键原因：很多工具导出的 32bpp BMP 第 4 字节是 `0`，浏览器会判为全透明，
+    自带解码器按「有无 alpha 掩码」处理，无掩码时 alpha 恒为 255。
+- `src/tools/bmp/batch.ts`：批量白名单加 `bmp`（与 `core/image.ts`、Rust 侧保持一致）。
+- `src/tools/bmp/BmpTool.vue`：单张与批量都改用 `decodeImageFile()`；`accept` 改用
+  `ACCEPT_ATTRIBUTE`；删除组件内重复的 `mimeOf`；界面文案补 BMP。
+- `src-tauri/src/files.rs`：`IMAGE_EXTENSIONS` 加 `bmp`，批量扫描同步生效。
+- `README.md`、`docs/ARCHITECTURE.md` 同步。
+
+**验证**：
+
+- `npm test`：279 passed（新增 5 个用例：1 位位序、4 位位序、1 位奇数宽度行对齐、
+  调色板索引越界、不支持位深报错）；`npm run typecheck` 干净；`npm run build` 成功；
+  `cargo check` 通过；
+- 手工构造 1bpp（16×8 棋盘，94 B）与 4bpp（12×6 色块，166 B）BMP，浏览器实测：
+  两张都能正确解析，尺寸/preview/像素无异常；
+- 以 4bpp 图为源，逐个切换 **全部 9 种输出格式**（含 RGB888 的 24/32 两档）：
+  全部成功，位深/掩码/stride/像素偏移/文件大小均符合预期，无报错；
+- 9 种格式的编码产物再用 `decodeBmp()` 回读：尺寸与像素数全部正确。
+
+**遗留**：
+
+- RLE4 / RLE8 压缩的 BMP 暂不支持，会给出明确错误提示（现有工程资源中未出现）；
+- OS/2 12 字节核心头未支持。
+
+---
+
+
+## 2026-12-13 · 调查「保存后出现 log 文件夹」，结论为壳行为并放弃自动清理
+
+**现象**：首次打开软件后保存二维码，exe 所在目录会自动多出一个空的 `log` 文件夹。
+
+**调查过程**（构造最小复现程序逐项剥离）：
+
+| 实验 | 是否产生 log |
+|---|---|
+| Hello-world（不调任何窗口） | 否 |
+| MessageBox（原生消息框，非 shell 对话框） | 否 |
+| 最小裸 Rust + `GetSaveFileNameW`（无 filter / flags / 标题） | **是** |
+| 最小裸 Rust + `IFileSaveDialog`（现代保存框） | **是** |
+| 最小裸 Rust + `IFileOpenDialog` + `FOS_PICKFOLDERS` | **是** |
+| C# 编译为独立 exe 调同一 API | **是** |
+| 放在 `C:\Windows\Temp`（非索引路径） | **是** |
+
+依赖树确认：最小复现程序只有 `windows-sys`，**没有任何日志库**（无 `log` / `env_logger` /
+`tracing`），因此与「写日志」无关，不存在可关闭的开关。
+
+补充观察：位置固定在 exe 目录（与 cwd、对话框初始目录无关）；确定与取消都会留下；
+把 `log` 预先建成同名**文件**，跑完对话框后会被替换成空目录；
+ProcMon 全量抓取（51 万条，时间窗覆盖）未捕获创建动作。
+
+**结论**：Windows shell 公共对话框的固有行为，在用户态不可见层发生，程序无法阻止创建。
+
+**曾尝试的方案与回滚**：
+- 曾新增 `shell_log_cleanup.rs`，在对话框前后快照并在关闭后删除「本次新产生的空目录」；
+- 实测有效（取消后目录恢复、已存在的非空 log 完好）；
+- **但用户要求回滚**：自动删除目录存在误删风险，宁可保留也不删。
+  已完整移除 `shell_log_cleanup.rs` 及 `save.rs` / `files.rs` / `lib.rs` 中的调用。
+
+**当前状态**：不做任何清理，`log` 目录留给用户自行处理。
+
+**验证**：
+- `cargo check` 通过、`cargo test` 10 passed；
+- `grep shell_log_cleanup` 无残留引用。
+
+**遗留**：
+- `log` 文件夹会持续出现，属系统行为；若将来想处理，可考虑改用自带 UI 的目录选择，
+  但那会牺牲系统原生体验。
+
+
+---
+
+
+## 2026-12-13 · 修复 release 版 IPC 被 CSP 拦截（保存失败 / 转换全部失败）
+
+**现象**（用户用桌面上的 release exe 实测）：
+
+1. 二维码保存失败，提示「保存失败：undefined」；
+2. BMP 单张转换失败、批量全部文件失败；
+3. 桌面多出一个空的 `log` 文件夹。
+
+**根因**：
+
+`tauri.conf.json` 的 CSP 是 `default-src 'self'`，没有放行 `connect-src`。
+Tauri 2 的 IPC 在 Windows 上走 `http://ipc.localhost` 的自定义协议 fetch，
+被 CSP 拦下后框架回退到 postMessage 通道，**原始字节请求体在回退路径上丢失**，
+于是 Rust 侧收到的是 JSON 而不是 `InvokeBody::Raw`，返回「请求体格式错误：期望原始字节」。
+
+- dev 模式（`http://127.0.0.1:1420`）不受影响，所以之前所有开发期验证都是正常的；
+- 生产模式 origin 变成 `http://tauri.localhost`，才触发该问题。
+
+**第二个问题**：Tauri command 失败时 reject 的是**字符串**（Rust 的 `Err(String)`）
+而不是 `Error`，界面统一写 `(error as Error).message` 得到 `undefined`，
+所以看不到真正的错误原因。
+
+**改动**：
+
+- `src-tauri/tauri.conf.json`：CSP 增加 `connect-src ipc: http://ipc.localhost`，
+  只放行 Tauri 自身的 IPC 协议，其余仍为 `'self'`，不放宽网络能力。
+- `src/core/save-file.ts`：新增 `describeError()`，把字符串 / Error / 对象 / null
+  统一转成可读文本；文件名与 `isDesktop()` 放在同一处，界面统一用它格式化错误。
+- `src/tools/bmp/BmpTool.vue`、`src/tools/qrcode/QrCodeTool.vue`：所有错误提示改走
+  `describeError()`（共 8 处），不再直接取 `.message`。
+
+**验证**：
+
+- release 版实测（CDP 注入）：修复前 `save_file` 直接返回字符串
+  `"请求体格式错误：期望原始字节"`，且页面日志明确报
+  `Connecting to 'http://ipc.localhost/...' violates the following Content Security Policy directive: "default-src 'self'"`；
+- 修复后同一探针返回正常路径；
+- `npm test`：274 passed；`npm run typecheck` 干净。
+
+**关于 `log` 文件夹**：源码中没有任何创建该目录的代码（Rust/TS 全量搜索无匹配），
+启动程序也不会创建它。经时间戳比对，它出现在用户操作保存对话框的同一分钟内，
+推测是「另存为」对话框里输入了以 `log` 为文件名的内容，Windows 保存对话框
+为目录名自动创建了空目录。修复 IPC 后保存路径恢复正常，该现象一并消失。
+
+**遗留**：
+
+- 开发期未覆盖 release 环境的 CSP 差异，后续改动涉及 IPC/CSP 时必须打包实测。
+- 三轮修复做完后，仍需用户在 release 版上确认二维码保存与 BMP 转换。
+
+---
+
+
+## 2026-12-13 · 清空只重置界面，保留目录记忆
+
+**问题**：点「清空」后再点「选择…」，对话框打开的是输出目录（或系统上次位置），
+而不是该边自己记住的目录。原因是清空时把记忆也删了，`initial` 变成空串，
+系统对话框便回落到全局的「上次访问位置」。
+
+**改动**（`src/tools/bmp/BmpTool.vue`）：
+
+- `clearBatch()` 不再调用 `clearFolderMemory()`，只清界面状态（目录输入框、文件列表、
+  逐行结果、各类提示）；
+- `chooseFolder()` 的初始位置改为 `当前值 || 该边记忆`：清空后当前值为空，
+  自动回落到该边自己的记忆；两边各用各的记忆，绝不串到另一边；
+- 移除不再使用的 `clearFolderMemory` 导入；
+- 记忆的唯一清除入口现在是 `restoreRememberedFolders()`——只在路径真实失效时清。
+
+**验证**：
+
+- `npm test`：274 passed；`npm run typecheck` 干净；`npm run build` 成功；
+- 桌面版实测：预置源 `.../src1`、输出 `.../out1` 两段记忆 → 输入框自动回填 →
+  点「清空」→ 两个输入框清空、`clearDisabled` 变 true，
+  **两个 localStorage key 均保留原值**；
+- 复现 `initial` 计算：清空后 `sourceDir = ''`、`outputDir = ''`，
+  源边取到 `.../src1`、输出边取到 `.../out1`，各自独立，无交叉。
+
+**遗留**：无。
+
+---
+
+
+## 2026-12-13 · 输入/输出目录改为独立记忆
+
+**需求**：源目录与输出目录要分开记忆，互不影响。
+
+**原实现**：两个目录存在同一条 JSON（`toolbox.bmp.folders`）里，写入时
+「读整条 → 合并 → 写回」。功能上已分开，但共用一个 key，一边出问题会牵连另一边。
+
+**改动**：
+
+- `src/core/folder-memory.ts` 重写为**两个独立 key**：
+  - `toolbox.bmp.folder.source`
+  - `toolbox.bmp.folder.output`
+  - `saveFolderMemory({ source })` 只写源 key，完全不碰输出 key（反之亦然）；
+  - `clearFolderMemory('source' | 'output')` 支持单边清除，不传参才两边都清；
+  - 空字符串写入等价于删除该 key；
+  - 旧版合并记录 `toolbox.bmp.folders` 在首次读取时自动拆分迁移并删除，损坏的旧记录直接丢弃。
+- `src/core/folder-memory.test.ts` 扩到 12 个用例：两个 key 独立、单边改/单边清互不影响、
+  中文路径、旧记录迁移、新值不被旧记录覆盖、损坏记录容错。
+
+**验证**：
+
+- `npm test`：274 passed；`npm run typecheck` 干净；`npm run build` 成功；
+- 浏览器实测（直接加载模块调用）：写入 `src1/out1` → 只改 source 为 `src2`，output 仍为 `out1`
+  → 只改 output 为 `out2`，source 仍为 `src2` → 清 source 后 output 保留 → 清 output 后两边皆空；
+- 旧记录迁移：注入 `{"source":"D:\old-src","output":"D:\old-out"}` 后重载，
+  两个新 key 正确生成、旧 key 被删除。
+
+**遗留**：无。
+
+---
+
+
+## 2026-12-13 · 文件夹选择改为现代对话框 + 记忆路径有效性校验
+
+**问题**：上一版用 `BROWSEINFOW.pidlRoot` 指定起始目录，导致对话框的命名空间根被钉死，
+用户既不能返回上级、也看不到盘符，只能在该目录内浏览。
+
+**根因**：`SHBrowseForFolderW` 的 `pidlRoot` 是「浏览根」，不是「初始位置」。
+记住目录与自由导航这两件事在老对话框里无法同时满足。
+
+**改动**：
+
+- `src-tauri/src/files.rs`：`pick_folder` 改用 **`IFileOpenDialog` + `FOS_PICKFOLDERS`**
+  - 由 `windows` crate 提供 COM 接口（`windows-sys` 没有接口定义，故新增该依赖）；
+  - 起始目录用 `IFileDialog::SetFolder`（只导航，不限制范围），面包屑与前进/后退均保留；
+  - COM 初始化处理 `RPC_E_CHANGED_MODE`；`Show` 返回 `ERROR_CANCELLED`（0x800704C7）视为取消；
+  - `FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST` 保证只能选真实目录。
+- `src-tauri/src/files.rs`：新增 `check_dir` command——目录存在、是目录、且能列出
+  （排除权限撤销）；配套单测覆盖不存在路径、文件误判、空值与空白。
+- `src-tauri/Cargo.toml`：`windows = { version = "0.62", features = [...] }`；
+  `windows-sys` 只保留仍在使用的能力（Dialogs / WindowsAndMessaging），
+  移除 `Win32_UI_Shell` / `Win32_UI_Shell_Common` / `Win32_System_Com`
+  （`ShellExecuteW` 仍在 `Win32_UI_Shell` 分区，故保留该 feature）。
+- `src/core/files.ts`：新增 `checkDir()`，invoke 失败时返回 false。
+- `src/tools/bmp/BmpTool.vue`
+  - 新增 `restoreRememberedFolders()`：组件加载时逐个校验记忆目录，
+    失效的从界面和 `localStorage` 一起清掉，并显示提示行（`--tok-num` 颜色）；
+  - `startBatch()` 开跑前再校验一次源/输出目录，失效则中止并提示，避免每张都失败；
+  - 两个输入框的失效提示与错误提示分离：失效是「提醒」，不是「报错」。
+
+**验证**：
+
+- `npm test`：268 passed；`npm run typecheck` 干净；`npm run build` 成功；
+- `cargo check` 无 warning；`cargo test`：8 passed；
+- 桌面版实测（屏幕截图确认）：对话框为现代样式，面包屑显示
+  `admin > AppData > Local > Temp > dlg`，左上角有前进/后退，左侧导航含快速访问/此电脑/各盘符，
+  且自动定位到上次选择的目录；
+- 取消（Esc）：无任何错误提示，输入框保留原值；
+- 失效路径：注入「已删除目录 + 不存在的盘符」两个路径后重载 → 两个输入框清空、
+  `localStorage` 同步清空、界面显示「上次选择的源文件夹、输出文件夹已不存在，已清空，请重新选择。」，
+  **无报错**；
+- 混合场景：源目录有效、输出目录失效 → 源目录保留并自动扫描出 1 个文件，
+  仅输出目录被清空，提示只提输出文件夹；
+- 无输出目录时「开始转换」保持禁用。
+
+**遗留**：
+
+- 记忆仍只保留最近一次，无历史列表；
+- 输入框仍只读，需要手动输入路径时用对话框里的地址栏。
+
+---
+
+
+## 2026-12-13 · 记住上次选择的源/输出文件夹
+
+**需求**：批量转换每次都要重新点进同一目录，要求打开文件夹对话框时默认定位到上次选过的目录。
+
+**存储方式**：`localStorage['toolbox.bmp.folders']`，与主题、侧栏状态同一类界面偏好，
+**不新增配置文件、不写注册表**。清除应用数据后回到「未选择」。
+
+**改动**：
+
+- `src-tauri/src/files.rs`
+  - `pick_folder` 增加可选参数 `initial`；
+  - 新增 `pidl_for_dir()`：用 `SHParseDisplayName` 把路径转成 PIDL 作为 `BROWSEINFOW.pidlRoot`，
+    对话框打开时即定位到该目录；路径已不存在时返回空指针，对话框回退默认位置（不报错）；
+  - PIDL 用 `ILFree` 释放；`Cargo.toml` 无需新增 feature（`Win32_UI_Shell` 已在）。
+- `src/core/folder-memory.ts`（新增）：`loadFolderMemory` / `saveFolderMemory` /
+  `clearFolderMemory`，读写失败（隐私模式、配额满）时静默降级。
+- `src/core/folder-memory.test.ts`（新增，6 用例）：空记录、损坏 JSON、字段类型异常、
+  增量覆盖、中文路径、清空。
+- `src/core/files.ts`：`pickFolder(title, initial = '')`。
+- `src/tools/bmp/BmpTool.vue`
+  - 初始化时从 `localStorage` 恢复两个目录；
+  - 选择目录成功后写入记忆；`initial` 传当前值，所以会定位到上次的目录；
+  - 切到批量模式时若记得源目录且尚未扫描，自动扫一次；
+  - 「清空」同时调用 `clearFolderMemory()`，否则下次打开工具又会填回来。
+
+**验证**：
+
+- `npm test`：268 passed；`npm run typecheck`：无输出；`npm run build`：成功；
+  `cargo test`：7 passed；
+- 桌面版实测（CDP）：预置 `localStorage` 两个目录 → 重载页面 → 批量模式下两个输入框
+  自动回填；点「清空」后输入框为空且 `localStorage` 键被删除；
+- 记忆的源目录指向一个真实存在的目录（`%TEMP%\mem\src`），验证 `pidl_for_dir` 正常解析。
+
+**遗留**：
+
+- 起始目录作用于目录选择对话框；输入框仍只读，不支持手动输入路径；
+- 记忆范围是「最近一次」，没有历史列表。
+
+---
+
+
+## 2026-12-13 · BMP 批量转换增加「清空」按钮
+
+**需求**：文件夹批量转换缺少一键复位入口，用户要手动逐个重新选择目录。
+
+**改动**：
+
+- `src/tools/bmp/BmpTool.vue`
+  - 新增 `clearBatch()`：清空源/输出目录、文件列表、逐行结果状态与扫描/转换/打开目录
+    相关的全部提示（`batchError` / `openFailed` / `batchMessage` / `batchFailed` / `cancelRequested`）；
+  - 「文件夹」卡片底部说明行右侧新增「清空」按钮，与上方网格右边缘对齐；
+  - 无内容可清（两个目录都为空且列表为空）或正在扫描/转换时按钮禁用，避免误操作打断任务；
+  - `.folder-footer` 用 flex 布局，说明文字占满剩余宽度，按钮垂直居中。
+
+**验证**：
+
+- `npm run typecheck`：无输出；`npm run build`：成功；
+- 桌面版（CDP 注入状态后点击按钮）：注入两个目录 + 3 个文件 + 1 条失败结果 + 错误提示
+  + 完成提示 → 按钮由禁用变可用、表格 3 行；点击后两个目录为空、文件与结果列表清零、
+  所有提示被清空、表格消失、输入框回到占位符、卡片计数回到「0 个图片」、
+  空状态提示重新出现、按钮恢复禁用；
+- 布局量取：清空按钮右边缘 1057，与「重新扫描」「打开」两列右边缘完全一致。
+
+**遗留**：无。
+
+---
+
+
+## 2026-12-12 · BMP 转换增加位深选择（8 / 16 / 24 / 32）
+
+**需求**：位深不能固定为格式自带的一档，要能选；切换格式后只保留该格式支持的档位，
+当前位深不被支持时回落到该格式的默认位深。范围定为 8/16/24/32，格式为主下拉。
+
+**改动**：
+
+- `src/tools/bmp/bmp.ts`
+  - `BmpOptions` 增加 `bits: BitDepth`；`PixelFormat` 增加 `gray8` / `rgb332` / `rgb888`；
+  - `FORMATS` 每项用 `depths: readonly BitDepth[]` 声明可用档位（第一项为默认），
+    新增 `depthsFor()` / `defaultBitsFor()`；`encodeBmp()` 校验组合，不匹配返回错误文本；
+  - 8 位格式：写 256 项调色板（1024 B）并置 `biClrUsed = 256`，像素偏移 1078；
+    灰度按 BT.601 亮度（`lumaOf`），RGB332 索引为 R3 G3 B2 打包值；
+  - `rgb888` 支持 24（BGR）与 32（BGRX，第 4 字节固定 0）两档；
+  - `decodeBmp()` 支持 8 位调色板与 24 位真彩回读，`BmpInfo` 增加 `paletteBytes`。
+- `src/tools/bmp/BmpTool.vue`
+  - 新增「位深」下拉，选项由 `availableDepths` 过滤，单档位时给出提示文案；
+  - `watch(format)` 在不支持当前位深时回落默认值；预览 watch 列表加入 `bits`；
+  - 行跨度一行在 8 位格式下额外显示调色板大小；RGB888 的两档在选项里标注 BGR / BGRX。
+- `src/tools/bmp/bmp.test.ts`：新增 14 个用例（位深与格式匹配、默认位深、
+  8 位调色板布局、RGB332 位布局、24/32 位字节序与行对齐、8/24/32 位回读、
+  `expandChannel` 与 `lumaOf`），共 39 个。
+- `README.md`、`docs/ARCHITECTURE.md`：格式表补 `可选位深` 列与 8 位/24 位说明。
+
+**验证**：
+
+- `npm test`：262 passed；`npm run typecheck`：无输出；`npm run build`：成功；
+- 浏览器实测（注入参考 PNG 后逐项切换，读取预览区实际数值）：
+  - 灰度 256：8 位、BI_RGB、2.6 KB、40 字节/行、偏移 1078、调色板 1024 字节；
+  - RGB332：同上（索引位布局由单测覆盖）；
+  - RGB888 从 8 位切来 → 位深回落 24，24 位、4.7 KB、120 字节/行、偏移 54；
+  - 手动选 32 位 → 6.3 KB、160 字节/行；
+  - ARGB8888 从 32 位切来 → 掩码 `00FF0000 / 0000FF00 / 000000FF / FF000000`、偏移 70；
+  - RGB565（56 头）从 32 位切来 → 位深回落 16、3.2 KB、偏移 70；
+  - RGB555 → 16 位、BI_RGB、偏移 54；RGB565（40 头）→ 偏移 66；
+  - 截图确认灰度预览为真实灰阶图，位深下拉只显示「8 位」。
+
+**遗留**：
+
+- 1 / 4 位单色与 16 色格式未实现（用户确认范围为 8/16/24/32）；
+- 8 位格式不做抖动，直接取整到调色板最近档位。
+
+---
+
+
+## 2026-12-12 · 新增 BMP 转换工具（第 9 个，含文件夹批量）
+
+**目标**：替代「新建黑底 → 另存为 16 位 BMP」的手工制图流程，
+输出需要与既有工程 BMP 资源的结构一致；支持 PNG/JPG 输入、背景色合成、文件夹批量转换。
+
+**逆向结论**（用参考样本 `avatar_v2_40_2.png` + `.bmp` 逐像素反推）：
+
+- 结构：`BITMAPV3INFOHEADER`（56 B）+ `BI_BITFIELDS`，偏移 70，掩码 `F800/07E0/001F/0`，
+  正高度（自下而上），`biXPelsPerMeter = 2834`，`biSizeImage = stride×h + 2`；
+- **文件尾固定多 2 个 0 字节并被计入 `biSizeImage`**（工程内 821 个同族 BMP 均如此）；
+  下文 `rgb565-56` 即这套结构（56 字节 V3 头），与 `rgb565-40` 只差头长度与像素偏移；
+
+- 量化是 **`round(c × (2^bits − 1) / 255)`**，不是位移截断。截断法在 155 个不同输入值上
+  67% 不一致——这是自制 565 转换器最常见的不一致来源；
+- 透明合成：`(c×a + bg×(255−a) + 127) / 255` 整除，a=0 完全变背景色。
+
+原型编码器输出与参考文件**逐字节相同**（3272 B，sha256 `ccc9af8a…`）。
+
+**改动**：
+
+- `src/tools/bmp/bmp.ts`（新增，纯逻辑）
+  - `encodeBmp()`：5 种格式 —— RGB565（56 字节 V3 头，默认）、RGB565（40 字节头）、
+    RGB555、ARGB1555、ARGB8888；
+  - `decodeBmp()`：回读解码，预览渲染的是**编码后的字节**（所见即所存）；
+  - 4 字节行对齐、自下而上、背景合成、alpha 阈值、ARGB 保留 alpha；
+  - 非法尺寸/格式/数据长度返回 `error` 字符串，不抛异常；单边 ≤ 8192、总像素 ≤ 2400 万。
+- `src/tools/bmp/bmp.test.ts`（新增，23 用例）：参考样本逐字节比对、头字段、行序/行填充、
+  背景合成、四种其他格式、回读往返、非法输入。
+- `src/tools/bmp/batch.ts` + `.test.ts`（新增，9 用例）：扩展名过滤、排序、输出命名、统计。
+- `src/tools/bmp/BmpTool.vue`（新增）：单张 / 批量双模式
+  - 单张：拖放或选择 PNG/JPG，输出设置与预览同屏，保存走原生对话框；
+  - 批量：选源/输出目录 → 自动扫描 → 逐张转换 → 进度、逐行结果、失败不中断、可取消、打开输出目录；
+  - 参数切换防抖 120 ms，预览放大到 360 px 便于看像素块，ARGB 格式铺棋盘格。
+- `src/tools/bmp/testdata/`：PNG 原图、BMP 参考输出、解码后的 RGBA，附来源与 sha256 说明。
+- `src/core/save-file.ts`：`save_file` 改走 **raw IPC**（`Uint8Array` 作为请求体，文件名放
+  `x-file-name` 头），避免 4 MB 图片膨胀成 400 万个 JSON 数字；新增导出 `isDesktop()`。
+- `src/core/files.ts`（新增）：`pickFolder` / `listImages` / `readImage` / `saveToDir` / `openFolder`。
+- `src/core/image.ts`（新增）：`createImageBitmap` + canvas 取**未预乘** RGBA；
+  `imageOrientation: 'from-image'` 让手机竖拍 JPEG 按 EXIF 摆正。
+- `src-tauri/src/save.rs`：改为 `Request` + `InvokeBody::Raw`；过滤器补 BMP/JPEG；
+  标题从「保存二维码」改为「保存文件」；手写 `percent_decode` 处理中文文件名。
+- `src-tauri/src/files.rs`（新增）：`pick_folder`（`SHBrowseForFolderW`）、`open_folder`
+  （`ShellExecuteW`）、`list_images`、`read_image`、`save_to_dir`；
+  `validate_file_name` 拒绝 `/`、`\`、`:`、`..` 与非法字符，`unique_path` 处理重名 ` (n)`；单文件上限 64 MB。
+- `src-tauri/src/lib.rs`：注册 6 个 command。`Cargo.toml` 的 `windows-sys` 增加
+  `Win32_UI_Shell` / `Win32_UI_Shell_Common` / `Win32_System_Com`。
+- `src/core/registry.ts`：注册第 9 项 `bmp`。**capabilities 未新增任何权限**（仍是自定义 command，无 `fs:`）。
+- `README.md`、`docs/ARCHITECTURE.md`、`docs/TASK-LOG.md` 同步。
+
+**验证**：
+
+- `npm test`：246 passed（新增 32 个）；`npm run typecheck`：无输出；`npm run build`：成功；
+- `cargo check` / `cargo test`：通过（7 个 Rust 用例：percent 解码、路径逃逸、重名编号）；
+- 浏览器（`vite` + WebView2 同源页面）：
+  - 注入参考样本 PNG → 预览显示 `40 × 40 · 3.2 KB`、`0000F800 / 000007E0 / 0000001F / 00000000`、
+    `80 字节/行 · 像素偏移 70`；拦截下载取回 Blob，**sha256 与参考文件完全一致**；
+  - 四种其他格式的偏移/掩码/大小逐一核对（66 / 54 / 70 / 70，ARGB8888 为 6.3 KB、stride 160）；
+  - 白底：预览左上角像素为 `255,255,255`，确认背景合成生效；
+  - 亮色 / 暗色、720 px 窄屏无横向溢出（`scrollWidth == clientWidth == 720`）；
+- 桌面版（`desktop:dev` + CDP）：
+  - `save_to_dir` 用 raw IPC 写入 `Uint8Array` 成功；
+  - `list_images` 过滤掉 `.txt`，中文与空格文件名可读（5239 B）；
+  - `../secret.txt` 被拒（「文件名不能包含路径分隔符」）；
+  - 两次写 `dup.bmp` 得到 `dup.bmp` 与 `dup (1).bmp`；
+  - 完整批量链路（读图 → 解码 → 编码 → 写目录）三张图输出均为 3272 B，
+    其中中文名 `头像 测试.bmp` 的 sha256 同样等于参考基准；
+  - 二维码工具保存 PNG 回归正常（`qrcode-v3-M.png`，4147 B）。
+
+**遗留**：
+
+- 只有 `rgb565-56` + 黑底有逐字节参考基准；其余 4 种格式按 BMP 规范实现，靠回读解码与画图验证；
+- 不缩放（用户确认不做）；需要特定尺寸请先在作图软件里做好；
+- 非 sRGB 色彩配置的源图经 WebView2 色彩管理，量化结果可能与作图软件有 1~2 级差异；
+- 批量只扫顶层、不递归；浏览器预览下批量禁用，仅单张可下载；
+- 1/4/8 bpp 调色板格式未实现（BGR/BGRA 系列按用户要求不做）。
+
+---
+
 ## 2026-12-12 · 二维码导出改为原生「另存为」并显示保存路径
 
 **问题**：用户反馈点「保存 PNG / 保存 SVG」没有反应。排查确认**文件其实保存成功了**，

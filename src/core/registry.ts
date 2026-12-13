@@ -68,6 +68,13 @@ export const tools: readonly ToolDefinition[] = [
     description: '把文本、链接或配网信息生成为二维码，可直接保存为 PNG / SVG 图片。',
     load: () => import('../tools/qrcode/QrCodeTool.vue'),
   },
+  {
+    id: 'bmp',
+    name: 'BMP 转换',
+    description:
+      '把 PNG / JPG 转为嵌入式屏幕常用的 BMP（8 / 16 / 24 / 32 位，含 RGB565、RGB555、ARGB1555、灰度、RGB332、RGB888、ARGB8888），支持文件夹批量转换。',
+    load: () => import('../tools/bmp/BmpTool.vue'),
+  },
 ];
 
 export function findTool(id: string): ToolDefinition | undefined {
