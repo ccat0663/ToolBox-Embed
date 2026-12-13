@@ -4,6 +4,27 @@
 
 ---
 
+## 2026-12-13 · 版本升到 1.1.0，打包正式版
+
+**目标**：发布 1.1.0（新增 BIN 转 C 数组工具），产出免安装单文件 exe。
+
+**改动**：
+
+- 版本号 1.0.0 → **1.1.0**，同步 `package.json`、`package-lock.json`
+  （`npm install --package-lock-only`）、`src-tauri/Cargo.toml`、`src-tauri/tauri.conf.json`；
+- `README.md` 顶部版本号同步；功能表补第 10 项「BIN 转 C 数组」。
+
+**验证**：
+
+- `npm test` 309 passed、`npm run typecheck` 干净、`npm run build` 成功；
+- `npm run desktop:build` 成功（release 编译 1m31s），产物
+  `src-tauri/target/release/toolbox-embed.exe` 3.35 MB，`FileVersion` / `ProductVersion` 均为 1.1.0；
+- 双击产物实测：窗口标题 `ToolBox-Embed v1.1.0`，界面正常。
+
+**遗留**：无。
+
+---
+
 ## 2026-12-13 · 新增「BIN 转 C 数组」工具
 
 **需求**：新增 bintoc 工具，把任意文件按二进制读取后转换为 C 数组文件；
