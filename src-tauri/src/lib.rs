@@ -44,7 +44,9 @@ pub fn run() {
             files::pick_folder,
             files::open_folder,
             files::list_images,
+            files::list_files,
             files::read_image,
+            files::read_file,
             files::save_to_dir,
             files::check_dir
         ])

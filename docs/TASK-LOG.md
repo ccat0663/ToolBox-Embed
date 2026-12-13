@@ -4,7 +4,58 @@
 
 ---
 
-## 2026-12-13 · 移除 testdata 样本目录
+## 2026-12-13 · 新增「BIN 转 C 数组」工具
+
+**需求**：新增 bintoc 工具，把任意文件按二进制读取后转换为 C 数组文件；
+单文件上限 20 MB；支持单文件与文件夹批量；界面格式参考 BMP 工具的单文件 / 批量；
+单文件可自定义 C 数据命名，批量按文件名命名。
+
+**设计取舍**：
+
+- 任意文件需要「列全部文件 + 读任意文件」的桌面能力，Rust 侧新增 `list_files` /
+  `read_file`（20 MB 上限），复用既有 `pick_folder` / `check_dir` / `save_to_dir`；
+- 批量输出文件名按**原文件名**换扩展名（保留中文），数组名仍按文件名清洗；
+- 文件夹记忆抽成带 `scope` 的形式，BIN 工具用独立 key，不影响 BMP 的目录记忆。
+
+**改动**：
+
+- `src/tools/bintoc/bintoc.ts`（新增）：标识符清洗与推导、C 关键字表、20 MB 上限校验、
+  `formatCArrayText` / `formatCArrayPreview` / `estimateCArrayBytes` /
+  `generateCArrayBytes`（预分配 `Uint8Array`，避免 120 MB 字符串拼接）。
+- `src/tools/bintoc/batch.ts`（新增）：批量结果行、数组名去重、`outputNameFor`、统计。
+- `src/tools/bintoc/*.test.ts`（新增）：29 个用例，覆盖命名边界、C 源码逐字节格式、
+  生成与估算一致性、批量去重与命名。
+- `src/tools/bintoc/BinToCTool.vue`（新增）：单文件（拖放、数组名联动校验、4 KB 预览、
+  保存）与文件夹批量（扫描、逐行进度、取消、清空、打开输出目录）；
+  单文件卡片的顺序为「统计 → 保存按钮 → 源码预览」——长源码块内部滚动，
+  保存按钮不必先滚过整段代码。
+- `src/core/files.ts`：新增 `listFiles()` / `readFile()`。
+- `src/core/folder-memory.ts`：新增 `scope` 参数（`bmp` / `bintoc`），BMP 仍是默认值，
+  旧版合并 key 仅在 BMP scope 下迁移；测试补两条隔离用例。
+- `src-tauri/src/files.rs`：新增 `list_files` / `read_file`（`MAX_BIN_BYTES = 20 MB`）、
+  两个测试；`validate_file_name()` 只把整体 `.` / `..` 判为上跳，放行 `a..b.bin`。
+- `src-tauri/src/lib.rs`：注册两个新 command。
+- `src-tauri/src/save.rs`：另存为过滤器补 `.h` / `.c`。
+- `src/core/registry.ts`：追加 `bintoc`；`src/App.vue`：`Ctrl+0` 映射到第 10 个工具。
+- `README.md`、`docs/ARCHITECTURE.md` 同步。
+
+**验证**：
+
+- `npm test`：307 passed；`npm run typecheck` 干净；`npm run build` 成功；
+- `cargo test --lib`：10 passed（新增 list_files、read_file 20 MB 边界、`a..b.bin` 放行）；
+- 浏览器实测：单文件注入 17 B 文件，数组名自动为 `font_data`，切换 uint8_t / `.c` /
+  关闭长度变量后预览与估算体积同步更新；非法名 `1abc` 给出错误且隐藏保存按钮；
+  21 MB 文件直接提示「文件超过 20 MB」；
+- 用桩数据实测批量：5 个文件（含中文名、`a-b.bin` 与 `a_b.bin` 冲突、一个读取失败），
+  数组名为 `logo` / `data_v1_2` / `a_b` / `a_b_2` / `bad`，输出 4 成功 1 失败，
+  落盘内容与 include guard、`_len`、字节格式均核对一致；
+- 亮色 / 暗色主题、720 px 窄窗口各看一遍，布局正常。
+
+**遗留**：
+
+- 顶部说明文字在窄窗口下换行偏多（与 BMP 工具一致，未单独优化）；
+- 批量不支持子目录递归，与 BMP 工具行为保持一致。
+
 
 **需求**：BMP 转换的参考样本（PNG 原图 + BMP 输出 + 解码后的 RGBA）已完成历史使命，
 用户确认不再入库。

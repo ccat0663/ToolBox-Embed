@@ -40,11 +40,26 @@ export async function listImages(dir: string): Promise<string[]> {
   return invoke<string[]>('list_images', { dir });
 }
 
+/** 列出目录顶层的全部文件名（不递归），供按任意文件批量转换的工具使用。 */
+export async function listFiles(dir: string): Promise<string[]> {
+  requireDesktop();
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<string[]>('list_files', { dir });
+}
+
 /** 读取源图片的原始字节。 */
 export async function readImage(dir: string, name: string): Promise<Uint8Array<ArrayBuffer>> {
   requireDesktop();
   const { invoke } = await import('@tauri-apps/api/core');
   const buffer = await invoke<ArrayBuffer>('read_image', { dir, name });
+  return new Uint8Array(buffer);
+}
+
+/** 读取任意文件的原始字节；Rust 侧限制 20 MB。 */
+export async function readFile(dir: string, name: string): Promise<Uint8Array<ArrayBuffer>> {
+  requireDesktop();
+  const { invoke } = await import('@tauri-apps/api/core');
+  const buffer = await invoke<ArrayBuffer>('read_file', { dir, name });
   return new Uint8Array(buffer);
 }
 

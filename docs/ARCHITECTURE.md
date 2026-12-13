@@ -157,13 +157,16 @@ const { parsed, byteLabel } = useByteSource(input, mode);
 | `save_file` | `save.rs` | 系统「另存为」对话框，写单个文件 |
 | `pick_folder` | `files.rs` | 现代文件夹选择框（`IFileOpenDialog` + `FOS_PICKFOLDERS`），可传 `initial` 定位起始目录，取消返回空串 |
 | `check_dir` | `files.rs` | 目录是否仍存在且可列出；恢复「上次选择的目录」前用来剔除失效路径 |
-| `list_images` | `files.rs` | 列出目录顶层的 `.png/.jpg/.jpeg`（不递归） |
-| `read_image` | `files.rs` | 读取源图片，以二进制响应返回 |
+| `list_images` | `files.rs` | 列出目录顶层的 `.png/.jpg/.jpeg/.bmp`（不递归） |
+| `read_image` | `files.rs` | 读取源图片，以二进制响应返回，上限 64 MB |
+| `list_files` | `files.rs` | 列出目录顶层**全部**文件（不筛选扩展名，不递归），供任意文件批量转换 |
+| `read_file` | `files.rs` | 读取任意文件，以二进制响应返回，上限 **20 MB** |
 | `save_to_dir` | `files.rs` | 静默写进**用户已选的输出目录**，重名自动追加 ` (n)` |
 | `open_folder` | `files.rs` | `ShellExecuteW` 打开输出目录 |
 
-「上次选择的目录」存在 `localStorage`，源与输出**各用一个 key**（`toolbox.bmp.folder.source` /
-`toolbox.bmp.folder.output`），改动或清除一边不会影响另一边；旧版合并 key 会在首次读取时自动迁移。
+「上次选择的目录」存在 `localStorage`，源与输出**各用一个 key**，不同工具再按 `scope`
+隔离（`toolbox.bmp.folder.*` / `toolbox.bintoc.folder.*`），改动或清除一边不会影响另一边；
+旧版合并 key 会在首次读取 BMP 记忆时自动迁移。
 
 文件夹选择为什么用 `IFileOpenDialog` 而不是 `SHBrowseForFolderW`：
 
@@ -177,9 +180,10 @@ const { parsed, byteLabel } = useByteSource(input, mode);
 
 安全约束（改动时不要放松）：
 
-- `validate_file_name()` 拒绝 `/ \ : ..` 与 `< > " | ? *`，只允许目录的直接子文件；
+- `validate_file_name()` 拒绝 `/ \ :` 与 `< > " | ? *`，只允许目录的直接子文件；
+  只有整个名字为 `.` / `..` 才判为上跳（`a..b.bin` 这类合法文件名放行）；
 - `validate_dir()` 要求目录真实存在；
-- 单文件上限 64 MB；
+- 单文件上限：图片 64 MB，BIN → C 数组 20 MB；
 - 写入目标必须来自用户选中的目录，前端拿不到任意路径写入能力。
 
 ### 二进制走 raw IPC，不要用 JSON 数字数组
@@ -243,6 +247,20 @@ BMP 输入**不能**交给 `createImageBitmap`：很多工具导出的 32bpp BMP
 浏览器会判为全透明；本解码器按「有无 alpha 掩码」处理，无掩码时 alpha 恒为 255。
 `core/image.ts` 的 `decodeImageFile()` 按扩展名分流，BMP 走这里，其余交给浏览器。
 
+### `tools/bintoc/bintoc.ts` — BIN → C 数组
+
+任意文件按原始字节生成可编译的 C 源码，逻辑与界面分离：
+
+- `generateCArrayBytes()` 是唯一的生产路径：先算好总长度再一次性填充 `Uint8Array`。
+  20 MB 输入会得到约 120 MB 文本，先拼字符串再编码会占用数倍内存；
+  `formatCArrayText()` 只用于单测与小段预览，`estimateCArrayBytes()` 供界面显示体积；
+- 标识符推导（`identifierFromFileName`）要产出**文件作用域安全**的名字：
+  非法字符换 `_`；纯非 ASCII 名退回 `data`；数字或下划线开头加 `data_` 前缀，
+  避免 `__` / `_[A-Z]` 这类 C 实现保留标识符；同批次用 `uniqueIdentifier()` 追加 `_2`；
+- 批量输出文件按**原文件名**换扩展名（保留中文），数组名只影响源码内容；
+- `.h` 输出带 include guard `BINTOC_<NAME>_H`；`uint8_t` 时自动 `#include <stdint.h>`；
+- 单文件上限 20 MB：前端 `validateFileSize()` 与 Rust `read_file` 各拦一次。
+
 ### 已知的壳行为：对话框会在程序目录留下空 `log` 文件夹
 
 调用 `GetSaveFileNameW` / `IFileOpenDialog` 后，**exe 所在目录**会多出一个空的 `log` 文件夹。
@@ -278,7 +296,7 @@ BMP 输入**不能**交给 `createImageBitmap`：很多工具导出的 32bpp BMP
 
 ## 已知限制
 
-- `Ctrl+1`…`Ctrl+9` 的数字与工具顺序绑定，增删工具时快捷键范围自动跟随 `tools.length`；
+- `Ctrl+1`…`Ctrl+9` 对应前九个工具，`Ctrl+0` 对应第十个；工具再多也不会继续扩展快捷键；
 - 主题选择依赖 `localStorage`，清除应用数据后会恢复跟随系统；
 - 未实现自定义标题栏（当前使用系统原生标题栏 + 应用内顶部信息栏）；
 - 未做国际化，界面文案为中文硬编码；

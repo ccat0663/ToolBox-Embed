@@ -80,6 +80,8 @@ fn filter_for(extension: &str) -> (&'static str, &'static str) {
         "bmp" => ("BMP 图片", "*.bmp"),
         "svg" => ("SVG 矢量图", "*.svg"),
         "jpg" | "jpeg" => ("JPEG 图片", "*.jpg;*.jpeg"),
+        "h" => ("C 头文件", "*.h"),
+        "c" => ("C 源文件", "*.c"),
         _ => ("文件", "*.*"),
     }
 }

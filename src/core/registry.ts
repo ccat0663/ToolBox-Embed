@@ -75,6 +75,13 @@ export const tools: readonly ToolDefinition[] = [
       '把 PNG / JPG 转为嵌入式屏幕常用的 BMP（8 / 16 / 24 / 32 位，含 RGB565、RGB555、ARGB1555、灰度、RGB332、RGB888、ARGB8888），支持文件夹批量转换。',
     load: () => import('../tools/bmp/BmpTool.vue'),
   },
+  {
+    id: 'bintoc',
+    name: 'BIN 转 C 数组',
+    description:
+      '把任意文件按二进制读取并生成可编译的 C 数组源码（unsigned char / uint8_t、每行字节数、可选长度变量、.h / .c），单文件上限 20 MB，支持文件夹批量转换。',
+    load: () => import('../tools/bintoc/BinToCTool.vue'),
+  },
 ];
 
 export function findTool(id: string): ToolDefinition | undefined {

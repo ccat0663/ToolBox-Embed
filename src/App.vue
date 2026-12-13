@@ -72,7 +72,8 @@ function onKeydown(event: KeyboardEvent): void {
     return;
   }
 
-  const index = Number(event.key);
+  // Ctrl+1…Ctrl+9 对应前九个工具，第十个用 Ctrl+0（工具超过 10 个后不再扩展）
+  const index = event.key === '0' ? 10 : Number(event.key);
   if (index >= 1 && index <= tools.length) {
     event.preventDefault();
     select(tools[index - 1].id);

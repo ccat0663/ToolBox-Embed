@@ -105,6 +105,25 @@ describe('clearFolderMemory — 可按边清除', () => {
   });
 });
 
+describe('按工具隔离', () => {
+  it('BMP 与 BIN 转 C 数组各用一套 key，互不覆盖', () => {
+    saveFolderMemory({ source: 'D:/bmp-src', output: 'D:/bmp-out' });
+    saveFolderMemory({ source: 'D:/bin-src', output: 'D:/bin-out' }, 'bintoc');
+
+    expect(loadFolderMemory()).toEqual({ source: 'D:/bmp-src', output: 'D:/bmp-out' });
+    expect(loadFolderMemory('bintoc')).toEqual({ source: 'D:/bin-src', output: 'D:/bin-out' });
+    expect(localStorage.getItem('toolbox.bintoc.folder.source')).toBe('D:/bin-src');
+  });
+
+  it('清除一边的记忆不影响另一边', () => {
+    saveFolderMemory({ source: 'D:/bmp-src', output: 'D:/bmp-out' });
+    saveFolderMemory({ source: 'D:/bin-src', output: 'D:/bin-out' }, 'bintoc');
+    clearFolderMemory(undefined, 'bintoc');
+    expect(loadFolderMemory()).toEqual({ source: 'D:/bmp-src', output: 'D:/bmp-out' });
+    expect(loadFolderMemory('bintoc')).toEqual({ source: '', output: '' });
+  });
+});
+
 describe('旧版合并存储的迁移', () => {
   it('把旧 JSON 拆成两个 key 并删除旧记录', () => {
     localStorage.setItem(
