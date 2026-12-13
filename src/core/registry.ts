@@ -76,6 +76,13 @@ export const tools: readonly ToolDefinition[] = [
     load: () => import('../tools/bmp/BmpTool.vue'),
   },
   {
+    id: 'image-edit',
+    name: '图片编辑',
+    description:
+      '对 PNG / JPG / JPEG / BMP 做裁剪与缩放；裁剪框可超出原图补边（透明或纯色），保存时保持源文件格式与 BMP 头结构不变。',
+    load: () => import('../tools/image-edit/ImageEditTool.vue'),
+  },
+  {
     id: 'bintoc',
     name: 'BIN 转 C 数组',
     description:
