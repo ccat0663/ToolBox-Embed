@@ -4,6 +4,40 @@
 
 ---
 
+## 2026-12-13 · 版本升到 1.2.0，打包正式版
+
+**目标**：发布 1.2.0（新增「图片编辑」工具），产出免安装单文件 exe。
+
+**涵盖的功能迭代**（详见下方各条记录）：
+
+- 新增「图片编辑」工具，插在「BMP 转换」下方（BIN 转 C 数组变为第 11 项）；
+- BMP 保存走「原结构重写」：只改 `bfSize / biWidth / biHeight / biSizeImage` 四个字段；
+- 界面定为「左画面 + 右三组参数」：裁剪 / 缩放各带「应用」，两者互斥；
+- 输出组标题行放「还原」（丢弃未应用改动）与「还原全部」；
+- 新增「反色」「黑白」按钮，点即应用，位于「全图」左侧；
+- 数字输入框加 `autocomplete="off"`，关闭输入历史下拉；
+- 预览框去掉框内文字、小图最多放大 4 倍显示。
+
+**改动**：
+
+- 版本号 1.1.0 → **1.2.0**，同步 `package.json`、`package-lock.json`（`npm version`）、
+  `src-tauri/Cargo.toml`、`src-tauri/Cargo.lock`、`src-tauri/tauri.conf.json`、`README.md` 顶部。
+
+**验证**：
+
+- `npm test` **362 passed**、`npm run typecheck` 干净、`npm run build` 成功；
+- `npm run desktop:build` 成功（release 编译 1m33s），产物
+  `src-tauri/target/release/toolbox-embed.exe` 3,361,792 字节（3.21 MB），
+  `FileVersion` / `ProductVersion` 均为 **1.2.0**；
+- 双击产物启动正常。
+
+**遗留**：
+
+- PNG / JPEG 经 Canvas 重新编码，无法保证字节级不变（同格式，非无损重写）；
+- 调色板 BMP 的纯色补边会就近映射到调色板已有颜色，可能有色差。
+
+---
+
 ## 2026-12-13 · 新增「图片编辑」工具（裁剪 + 缩放，保持源格式）
 
 **需求**：在「BMP 转换」下面增加图片编辑工具，支持 BMP / JPEG / JPG / PNG，
